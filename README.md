@@ -18,7 +18,7 @@ The first launch opens a three-step setup guide, with dependency checks, your us
 
 Under Settings, choose your theme, accent colour, thumbnail size, default camera mode, date range, sort order, media and saved-file filters, date grouping and download subfolders. Save settings to remember your preferences, or use the current gallery as your default. Original import settings retain AirMTP paths, camera addresses and media/date choices. Existing network and cloud settings remain available.
 
-To change your download location, create the destination folder, enter its absolute path in Settings and choose **Use folder next launch**. Restart the app to apply the change. Media, history, preferences and upload queues remain in their original folder, so finish pending uploads before switching. Return to the old folder to access its settings and queue. An explicit `--output` command-line argument overrides the saved folder.
+To change your download location, create the destination folder, enter its absolute path in Settings and choose **Use this folder next time**. Restart the app to apply the change. Media, history, preferences and upload queues remain in their original folder, so finish pending uploads before switching. Return to the old folder to access its settings and queue. An explicit `--output` command-line argument overrides the saved folder.
 
 ## Quick start (Debian / Ubuntu)
 
