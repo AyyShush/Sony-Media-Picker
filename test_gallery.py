@@ -69,6 +69,33 @@ with tempfile.TemporaryDirectory() as t:
     assert post('save',{'id':0,'date_folders':True})['saved']=='2026-12-22/DSC00001.jpg'
     assert (output/'2026-12-22'/'DSC00001.jpg').read_bytes()==jpg
     assert app.State(output,'',mock.server_port).import_status(camera.photos[0])=='saved'
+    (output/'old.MP4').write_bytes(b"0123456789")
+    (output/'old.ARW').write_bytes(b"raw")
+    (output/'.airmtp-inbox').mkdir()
+    (output/'.airmtp-inbox'/'hidden.JPG').write_bytes(jpg)
+    (output/'not-media.txt').write_text('private')
+    local=post('library',{})
+    assert len(local['files'])==5
+    files={f['path']:f for f in local['files']}
+    assert files['2026-12-22/DSC00001.jpg']['day']=='2026-12-22'
+    assert files['2026-12-22/DSC00001.jpg']['date_source']=='capture'
+    assert files['old.ARW']['media']=='raw' and not files['old.ARW']['preview']
+    assert urllib.request.urlopen(base+'library-file/'+files['DSC00001.jpg']['key']+'/view').read()==jpg
+    vid=base+'library-file/'+files['old.MP4']['key']+'/view'
+    with urllib.request.urlopen(urllib.request.Request(vid,headers={'Range':'bytes=2-5'})) as response:
+        assert response.status==206 and response.read()==b'2345'
+        assert response.headers['Content-Range']=='bytes 2-5/10'
+    with urllib.request.urlopen(base+'library-file/'+files['old.ARW']['key']+'/file') as response:
+        assert response.read()==b'raw'
+        assert response.headers['Content-Disposition'].startswith('attachment')
+    for missing in ('library-file/'+'0'*64+'/view','library-file/'+files['old.ARW']['key']+'/view'):
+        try: urllib.request.urlopen(base+missing)
+        except urllib.error.HTTPError as e: assert e.code==404
+        else: raise AssertionError('must not serve arbitrary or unsupported media inline')
+    (output/'old.MP4').unlink()
+    try: urllib.request.urlopen(vid)
+    except urllib.error.HTTPError as e: assert e.code==404
+    else: raise AssertionError('deleted file cannot be served')
     (output/'.sony-picker-history.json').unlink()
     assert app.State(output,'',mock.server_port).import_status(camera.photos[0])=='match'
     server.shutdown()
