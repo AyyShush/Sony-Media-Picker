@@ -4,7 +4,7 @@ import sony_gallery as app
 from test_workflow import Runner, CAM, HOME
 
 with tempfile.TemporaryDirectory() as tmp:
-    out = Path(tmp) / "media"
+    out = (Path(tmp) / "media").resolve()
     r = Runner()
     flow = app.Workflow(out, r)
     prefs = dict(camera_uuid=CAM, internet_uuid=HOME, remote="gdrive", remote_folder="Trip",
