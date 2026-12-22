@@ -26,7 +26,18 @@ function run(code){return vm.runInContext(code,ctx)}
 for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?'':run('dayAgo('+delta+')');fixtures.push({id:i,name:'DSC000'+(i+1)+'.jpg',day,date:day?day+'T'+(i===0?'15':'12')+':00:00':'',size:1000+i,quality:'6000x4000',import_status:i===4?'match':'new'})}
 (async()=>{
  await new Promise(r=>setImmediate(r));
+ assert.equal(elements.filterPanel.hidden,true);
+ elements.backupChoice.value='local';elements.backupChoice.onchange();assert.equal(run('prefs().queue_uploads'),false);assert.equal(run('prefs().auto_upload'),false);
+ elements.backupChoice.value='drive';elements.backupChoice.onchange();assert.equal(run('prefs().queue_uploads'),true);assert.equal(run('prefs().auto_upload'),true);
+ elements.backupChoice.value='later';elements.backupChoice.onchange();assert.equal(run('prefs().queue_uploads'),true);assert.equal(run('prefs().auto_upload'),false);
+ elements.backupChoice.value='drive';elements.backupChoice.onchange();
+ elements.transferMode.value='airmtp';elements.transferMode.onchange();assert.equal(elements.airStart.value,run('dayAgo(6)'));assert.equal(elements.airEnd.value,run('dayAgo(0)'));
+ elements.airDatePreset.value='all';elements.airDatePreset.onchange();assert.equal(elements.airStart.value,'');assert.equal(elements.airEnd.value,'');
+ elements.transferMode.value='smartphone';elements.transferMode.onchange();
  await elements.connect.onclick();
+ assert.equal(elements.filterPanel.hidden,false);
+ elements.selectNew.onclick();assert.equal(run('picked.size'),run("photos.filter(p=>p.import_status==='new').length"));elements.clear.onclick();
+
  assert(connectCalls[0].preferences.manage_vpn);assert.equal(connectCalls[0].preferences.remote,'gdrive');
  assert.equal(run('filtered.length'),7);
  for(const [r,n] of [['today',2],['yesterday',1],['week',4],['month',5],['latest',2],['unknown',1],['all',7]]){options.find(x=>x.dataset.range===r).onclick();assert.equal(run('filtered.length'),n,r)}
@@ -40,5 +51,5 @@ for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?
  elements.clear.onclick();options.find(x=>x.dataset.range==='today').onclick();elements.all.onclick();assert.equal(run('picked.size'),2);
  elements.dateFolders.checked=true;await elements.download.onclick();assert.equal(savedCalls.length,2);assert(savedCalls.every(x=>x.date_folders===true&&x.queue_upload===true));assert.equal(restoreCalls,1);assert(settingsCalls>0);assert.equal(run('picked.size'),0);assert.equal(run("photos.filter(x=>x.import_status==='saved').length"),2);
  elements.savedFilter.value='saved';elements.savedFilter.onchange();assert.equal(run('filtered.length'),2);elements.reset.onclick();assert.equal(run('filtered.length'),7);
- console.log('PASS: JS date presets & custom ranges, grouping, sort, search, saved filters, shift selections, previews, full preview, download flow, reset.');
+ console.log('PASS: guided steps, local/cloud choices, recent AirMTP defaults, select new files, JS date presets & custom ranges, grouping, sort, search, saved filters, shift selections, previews, full preview, download flow, reset.');
 })().catch(e=>{console.error(e);process.exitCode=1});
