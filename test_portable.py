@@ -47,3 +47,29 @@ with tempfile.TemporaryDirectory() as tmp:
     except ValueError:pass
     else:raise AssertionError("existing remote must not be replaced")
 print("PASS: manual network guard, confirmation, AirMTP manual restore, guided Drive setup and secret-free status.")
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    flow=app.Workflow(root / "media",CloudRunner())
+    flow.configure({"remote":"gdrive","ui":{"setup_complete":True,"theme":"light","accent":"blue","tile":300,"mode":"airmtp","range":"week","date_folders":True}})
+    reopened=app.Workflow(root / "media",CloudRunner())
+    assert reopened.settings()["remote"]=="gdrive"
+    assert reopened.settings()["ui"]["setup_complete"]
+    assert reopened.settings()["ui"]["tile"]==300
+    before=reopened.settings()
+    for invalid in ({"theme":"bad"},{"tile":999},{"group":"false"},{"air_ip":"8.8.8.8"},{"air_start":"invalid"},{"unknown":True}):
+        try: reopened.configure({"ui":invalid})
+        except ValueError: pass
+        else: raise AssertionError(invalid)
+        assert reopened.settings()==before
+    reopened.configure({"ui":{"accent":"green"}})
+    assert reopened.settings()["ui"]["theme"]=="light"
+    config=root / "config" / "launcher.json"
+    assert app.set_next_output_folder(str(root / "media"),config)==root / "media"
+    assert app.next_output_folder(config)==root / "media"
+    for invalid in ("relative",str(root / "missing")):
+        try: app.set_next_output_folder(invalid,config)
+        except ValueError: pass
+        else: raise AssertionError(invalid)
+        assert app.next_output_folder(config)==root / "media"
+print("PASS: persisted setup and preferences, invalid values rejected, partial updates and next-launch folder.")
