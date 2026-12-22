@@ -42,6 +42,52 @@ from pathlib import Path
 SERVICE = "urn:schemas-upnp-org:service:ContentDirectory:1"
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
 DEFAULT_OUT = Path.home() / "Pictures" / "Sony-A6000"
+def launcher_config_path():
+    if os.name=="nt":
+        base=Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base=Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        if not base.is_absolute():
+            base=Path.home() / ".config"
+    return base / "sony-media-picker" / "launcher.json"
+
+def next_output_folder(config=None):
+    config=Path(config or launcher_config_path())
+    if config.is_symlink():
+        raise ValueError("Launcher settings must not be a symlink.")
+    if not config.exists():
+        return DEFAULT_OUT
+    try:
+        value=json.loads(config.read_text(encoding="utf-8"))["output"]
+        path=Path(value).expanduser()
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError("The saved download folder is no longer available.")
+        return path.resolve()
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        raise ValueError("Cannot read the saved download folder. Start with --output to choose another folder.") from exc
+
+def set_next_output_folder(value, config=None):
+    if not isinstance(value,str) or not value.strip() or len(value)>1024:
+        raise ValueError("Enter an existing absolute folder path.")
+    path=Path(value.strip()).expanduser()
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError("Choose an existing absolute folder path. Create the folder first if needed.")
+    path=path.resolve()
+    config=Path(config or launcher_config_path())
+    if config.is_symlink():
+        raise ValueError("Launcher settings must not be a symlink.")
+    config.parent.mkdir(parents=True,exist_ok=True)
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile("w",encoding="utf-8",dir=config.parent,delete=False) as f:
+            tmp=Path(f.name)
+            json.dump({"output":str(path)},f)
+        os.replace(tmp,config)
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+    return path
+
 MAX_XML = 32 * 1024 * 1024
 ET.register_namespace("s", SOAP)
 ET.register_namespace("u", SERVICE)
@@ -308,6 +354,19 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 .upload-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:13px 0}.upload-metrics>div{border:1px solid var(--line);border-radius:10px;padding:12px;background:#191e26;display:grid;gap:4px}.upload-metrics span,.upload-metrics small{font-size:12px;color:var(--soft)}.upload-metrics b{font-size:25px;font-variant-numeric:tabular-nums}.upload-metrics>div:nth-child(3) b{color:#83d7ac}.upload-metrics>div:nth-child(4) b{color:#f1a79e}.upload-transfer{background:#191e26;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}.upload-transfer progress{width:100%;height:10px;margin:10px 0;accent-color:#7aa9ff}.upload-filters{flex-wrap:wrap;margin-bottom:9px}.upload-filters input{min-width:120px;flex:1}.job-controls{display:flex;flex-wrap:wrap;align-items:center;gap:5px;justify-content:flex-end}.job-controls button{font-size:11px;padding:5px 7px}.local-dialog-inner{padding:20px;display:grid;gap:13px;width:min(780px,85vw);max-height:85vh;overflow:auto}.local-dialog-inner h3{margin:0}.local-list{max-height:45vh;overflow:auto;border:1px solid var(--line);border-radius:9px}.local-row{display:flex;gap:12px;padding:10px;align-items:center;border-bottom:1px solid var(--line)}.local-row span{flex:1;overflow-wrap:anywhere}.local-row small{white-space:nowrap;color:var(--soft)}#localDialog{width:auto;height:auto;max-width:94vw}#localDialog::backdrop{background:#0009}@media(max-width:660px){.upload-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-heading{flex-wrap:wrap}.local-dialog-inner{padding:12px;width:86vw}}
 
 .quick-start{background:#191d23;border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 22px}.quick-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:18px}.stage{border:1px solid var(--line);background:#14171c;border-radius:9px;padding:11px;display:grid;gap:5px;color:var(--soft)}.stage b{font-size:14px;color:var(--text)}.stage span{font-size:12px;line-height:1.35}.stage.active{border-color:var(--accent);background:#30281e}.stage.done{border-color:#365447}.quick-connect{display:flex;gap:14px;align-items:flex-end}.quick-connect>div{flex:1;min-width:0}.quick-connect select{width:100%;margin-bottom:7px}.quick-connect button{min-height:43px;min-width:150px;align-self:center}.quick-recovery{display:flex;align-items:center;gap:10px;justify-content:space-between;border-top:1px solid var(--line);padding-top:12px;margin-top:12px;color:var(--accent);font-size:13px}.filter-more summary,.extra-selection summary{cursor:pointer;color:var(--soft);font-size:12px;padding:9px 0}.filter-more .block{margin-top:12px}.extra-selection[open]{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.destination-choice{font-size:11px;color:var(--soft);display:grid;gap:4px}.destination-choice select{font-size:13px}.download-controls{flex-wrap:wrap}.layout.no-library{grid-template-columns:minmax(0,1fr)}.layout.no-library main{max-width:1050px}.bottom.no-library{left:0}.workflow-card details summary{cursor:pointer;color:var(--soft)}@media(max-width:640px){.quick-stages{gap:5px}.stage{padding:8px}.stage b{font-size:12px}.stage span{font-size:11px}.quick-connect{flex-direction:column;align-items:stretch}.quick-connect button{width:100%}.download-controls{width:100%;justify-content:space-between}.destination-choice{flex:1;min-width:150px}.quick-recovery{flex-wrap:wrap}}
+
+.prefs-panel{margin-top:14px}.prefs-panel summary{cursor:pointer;padding:6px 0 12px}.prefs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:13px;margin-bottom:14px}.prefs-grid label{font-size:12px;color:var(--soft);display:grid;gap:6px}.prefs-grid label.checkline{display:flex;align-items:center;gap:8px}.prefs-grid select,.prefs-grid input[type=range]{width:100%;min-width:0}.setup-wizard{max-width:640px;width:calc(100% - 28px);padding:0}.wizard-inner{padding:24px;display:grid;gap:14px}.wizard-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.wizard-head h2{margin:5px 0;font-size:24px}.wizard-inner section>p{line-height:1.5}.wizard-inner select{width:100%;margin:8px 0 12px}.wizard-checks{display:grid;gap:7px;margin:14px 0}.wizard-checks>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px;border:1px solid var(--line);border-radius:8px}.wizard-checks span{font-size:12px;color:var(--soft);text-align:right}.wizard-checks .ready{color:#6aca9d}.wizard-actions{display:flex;gap:8px;align-items:center}.wizard-actions button{min-width:100px}
+:root[data-accent=blue]{--accent:#87b9ff;--accent-ink:#11243d}:root[data-accent=green]{--accent:#83dcb2;--accent-ink:#123322}
+:root[data-theme=light]{color-scheme:light;--bg:#f6f7fa;--surface:#fff;--line:#d5dbe4;--soft:#536171;--text:#172436;--accent:#a16b29;--accent-ink:#fff}:root[data-theme=light][data-accent=blue]{--accent:#245db0}:root[data-theme=light][data-accent=green]{--accent:#176d48}
+:root[data-theme=light] :is(.top,aside,.bottom,.quick-start,.stage,.tile,.workflow,.workflow-card,.upload-transfer,.upload-metrics>div,dialog,.local-list,.notice){background:var(--surface);color:var(--text);border-color:var(--line)}
+:root[data-theme=light] :is(button,input:not([type=checkbox]):not([type=range]),select){background:#edf0f5;color:var(--text);border-color:var(--line)}
+:root[data-theme=light] button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+:root[data-theme=light] :is(.name,.fieldlabel,.stage b,.sectionhead h3){color:var(--text)}
+:root[data-theme=light] :is(.date-option,.recent button,.hint,.subtle,.stage span,.meta){color:var(--soft)}
+:root[data-theme=light] :is(.date-option.active,.recent button.active,.stage.active){background:#f4e7d2;border-color:var(--accent);color:var(--text)}
+:root[data-theme=light] .notice.error{background:#fff0ee;color:#8a2f24;border-color:#e5b6b0}:root[data-theme=light] .notice.success{background:#eefaf3;color:#27603e;border-color:#badbc7}
+:root[data-theme=light] .wizard-checks .ready{color:#176d48}
+@media(max-width:550px){.wizard-inner{padding:16px}.wizard-head{flex-wrap:wrap}.wizard-checks>div{align-items:flex-start}.wizard-head h2{font-size:20px}}
 </style></head>
 <body>
 <header class="top"><div class="brand"><div class="mark" aria-hidden="true">&#9673;</div><div><h1>Sony Media Picker</h1><p>Wireless originals, JPEGs &amp; cloud backup</p></div></div><div class="connection"><div class="live"><span id="dot" class="dot"></span><span id="connectionState">Not connected</span></div><button id="showUploads" class="quiet">Uploads <span id="uploadBadge"></span></button><button id="showSettings" class="quiet">Settings</button></div></header>
@@ -365,6 +424,23 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 <p class="hint">Only selected imports are queued. Existing cloud files are not overwritten or deleted. Originals stay on this laptop.</p>
 </section>
 </div>
+<details class="workflow-card prefs-panel" open><summary><b>Appearance and import defaults</b></summary>
+<div class="prefs-grid">
+<label>Theme<select id="prefTheme"><option value="system">Match system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+<label>Accent colour<select id="prefAccent"><option value="amber">Amber</option><option value="blue">Blue</option><option value="green">Green</option></select></label>
+<label>Default transfer method<select id="prefMode"><option value="smartphone">Photos (JPEG)</option><option value="airmtp">Originals (RAW/video)</option><option value="inbox">Previous imports</option></select></label>
+<label>Default capture dates<select id="prefRange"><option value="all">All dates</option><option value="latest">Latest date</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">Last 7 days</option><option value="month">Last 30 days</option><option value="unknown">Unknown date</option></select></label>
+<label>Default sorting<select id="prefSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Filename A–Z</option><option value="namedesc">Filename Z–A</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option><option value="selected">Selected first</option></select></label>
+<label>Default file type<select id="prefMedia"><option value="all">All media</option><option value="jpeg">JPEG</option><option value="raw">RAW</option><option value="video">Video</option><option value="other">Other images</option></select></label>
+<label>Default import status<select id="prefSaved"><option value="all">All files</option><option value="new">New files</option><option value="saved">Previously saved</option><option value="match">Possible matches</option><option value="selected">Selected only</option></select></label>
+<label>Thumbnail size <span id="prefTileValue">200 px</span><input id="prefTile" type="range" min="130" max="340" step="10" value="200"></label>
+<label class="checkline"><input type="checkbox" id="prefGroup" checked> Group photos by date</label>
+<label class="checkline"><input type="checkbox" id="prefFolders"> Organise saved files into date folders</label>
+</div>
+<p class="hint" id="prefOutput">Download folder: checking…</p>
+<label class="workflow-label" for="nextFolder">Download folder for next launch</label><input id="nextFolder" placeholder="/home/you/Pictures/Camera"><button id="changeFolder">Use this folder next time</button><p class="hint" id="folderMessage">Choose an existing folder. Restart the app to use it. Photos, preferences and backup history remain in their original folder. An explicit --output argument overrides this choice.</p>
+<div class="workflow-actions"><button id="useCurrentView">Use current gallery as default</button><button id="originalSettings">Original import settings</button><button id="resetView">Restore display defaults</button><button id="openWizard">Run setup guide again</button></div>
+</details>
 <div class="workflow-actions"><button id="savePrefs">Save settings</button><button id="refreshSystem" class="quiet">Refresh setup</button><button id="restoreInternet" class="primary">Restore internet</button></div>
 <div id="workMessage" class="hint" role="status"></div>
 </div></details>
@@ -394,6 +470,13 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 <footer class="bottom" id="footer"><div id="progressWrap" class="progressline" hidden><progress id="progress" value="0" max="1"></progress><span id="progressText"></span></div><div class="bottom-main"><div class="totals"><strong id="selected">0 photos selected</strong><div class="destination" id="folder">Destination: ~/Pictures/Sony-A6000</div></div><div class="download-controls"><label class="destination-choice" for="backupChoice">Save to<select id="backupChoice"><option value="local">This computer only</option><option value="drive">This computer + cloud backup</option><option value="later">This computer + queue for later</option></select></label><button id="quickCloud" hidden>Set up cloud backup</button><button id="cancel" hidden>Stop after current</button><button class="primary" id="download" disabled>Download selected</button></div></div></footer>
 <dialog id="modal"><div class="previewbar"><div class="preview-title"><b id="previewTitle"></b><span id="previewPosition"></span></div><button id="original">Full-res preview</button><button id="toggle">Select</button><button id="close">Close</button></div><div class="preview-stage"><button id="prev" aria-label="Previous photo">‹</button><img id="preview" alt="Photo preview"><button id="next" aria-label="Next photo">›</button></div><div class="preview-meta"><span id="previewMeta"></span><span>← / → to browse · Space to select · Esc to close</span></div></dialog>
 <dialog id="localDialog"><div class="local-dialog-inner"><div class="queue-heading"><div><h3>Add saved media</h3><p class="hint">Only files already saved in the import folder. AirMTP inbox files are excluded.</p></div><button id="localClose">Close</button></div><input id="localSearch" type="search" placeholder="Search local files"><div class="queue-heading"><button id="localAll">Select this page</button><button id="localClear">Clear selection</button><span id="localTotal" class="hint"></span></div><div class="local-list" id="localList"></div><div class="queue-heading"><button id="localPrev">Previous</button><span class="hint" id="localPage"></span><button id="localNext">Next</button></div><div id="localMessage" class="hint" role="status"></div><div class="queue-heading"><span id="localSelected" class="hint"></span><span class="spacer"></span><button class="primary" id="localAdd">Add selected to queue</button></div></div></dialog>
+<dialog id="setupWizard" class="setup-wizard" aria-labelledby="wizardTitle"><div class="wizard-inner">
+<div class="wizard-head"><div><p class="hint" id="wizardProgress">Step 1 of 3</p><h2 id="wizardTitle">Welcome to Sony Media Picker</h2></div><button id="wizardSkip" class="quiet">Skip guide</button></div>
+<section id="wizardCheck"><p>Let's check what is ready. You can transfer JPEG photos without any optional tools.</p><div class="wizard-checks"><div><b>Python app</b><span class="ready" id="wizardPython">Ready</span></div><div><b>Original photos &amp; videos (AirMTP)</b><span id="wizardAir">Checking…</span></div><div><b>Cloud backup (rclone)</b><span id="wizardRclone">Checking…</span></div><div><b>Wi-Fi and VPN controls</b><span id="wizardNetwork">Checking…</span></div></div><p id="wizardInstall" class="hint"></p><p class="hint">Optional tools can be installed later. Nothing is installed automatically.</p><button id="wizardRefresh">Check again</button></section>
+<section id="wizardCamera" hidden><p>Choose your usual import method. You can change it at any time.</p><label for="wizardMode">What do you transfer most?</label><select id="wizardMode"><option value="smartphone">Photos (JPEG)</option><option value="airmtp">Originals (RAW and video)</option><option value="inbox">Previously imported originals</option></select><p id="wizardCameraHelp" class="notice"></p></section>
+<section id="wizardCloud" hidden><p>Keep your photos on this computer, or add an optional cloud backup.</p><label for="wizardBackup">Backup preference</label><select id="wizardBackup"><option value="local">This computer only</option><option value="drive">This computer + cloud backup</option></select><p class="hint" id="wizardCloudHelp"></p><p class="hint">Nothing is uploaded until you save or explicitly queue files.</p></section>
+<p id="wizardMessage" class="hint" role="status"></p><div class="wizard-actions"><button id="wizardBack" class="quiet">Back</button><span class="spacer"></span><button id="wizardNext" class="primary">Continue</button></div>
+</div></dialog>
 <script>
 const $=id=>document.getElementById(id);
 let currentMode="smartphone";
@@ -428,7 +511,7 @@ function movePreview(step){const i=filtered.findIndex(p=>p.id===previewId);if(i>
 $('prev').onclick=()=>movePreview(-1);$('next').onclick=()=>movePreview(1);$('original').onclick=()=>{const p=photos.find(p=>p.id===previewId);if(p)showPreview(p,'full')};$('close').onclick=()=>$('modal').close();$('toggle').onclick=()=>pick(previewId,!picked.has(previewId));
 document.addEventListener('keydown',e=>{if(!$('modal').open)return;if(e.key==='ArrowLeft'){e.preventDefault();movePreview(-1)}else if(e.key==='ArrowRight'){e.preventDefault();movePreview(1)}else if(e.code==='Space'&&!e.repeat){e.preventDefault();pick(previewId,!picked.has(previewId))}});$('modal').addEventListener('close',()=>{ $('preview').removeAttribute('src');previewId=null});
 document.querySelectorAll('.date-option').forEach(b=>b.onclick=()=>{range=b.dataset.range;filterChanged()});for(const id of ['fromDate','toDate','savedFilter','group','sort'])$(id).onchange=filterChanged;$('search').oninput=filterChanged;$('tileSize').oninput=e=>document.documentElement.style.setProperty('--tile',e.target.value+'px');$('dateFolders').onchange=updateSelection;$('more').onclick=()=>{limit+=160;render()};$('all').onclick=()=>{filtered.forEach(p=>picked.add(p.id));selectionChanged()};$('unselect').onclick=()=>{filtered.forEach(p=>picked.delete(p.id));selectionChanged()};$('invert').onclick=()=>{filtered.forEach(p=>picked.has(p.id)?picked.delete(p.id):picked.add(p.id));selectionChanged()};$('clear').onclick=()=>{picked.clear();selectionChanged()};$('reset').onclick=()=>{$('mediaFilter').value='all';range='all';rangeDay='';$('fromDate').value='';$('toDate').value='';$('savedFilter').value='all';$('mediaFilter').value='all';$('search').value='';$('sort').value='newest';$('group').checked=true;filterChanged()};
-$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&!confirm('Import the chosen date and file types to the local inbox? You can select files individually after transfer.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;connected=false;photos=[];picked.clear();sequence++;limit=160;range='all';rangeDay='';$('savedFilter').value='all';$('mediaFilter').value='all';$('search').value='';$('group').checked=true;connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. Follow the transfer log in Uploads.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';if(currentMode==='smartphone')$('address').value=data.address;connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');$('workflowPanel').open=true}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
+$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&!confirm('Import the chosen date and file types to the local inbox? You can select files individually after transfer.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;connected=false;photos=[];picked.clear();sequence++;limit=160;applyGalleryDefaults();$('search').value='';connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. Follow the transfer log in Uploads.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');$('workflowPanel').open=true}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
 $('address').addEventListener('keydown',e=>{if(e.key==='Enter'&&!busy)$('connect').click()});
 $('cancel').onclick=()=>{stop=true;$('cancel').disabled=true;$('cancel').textContent='Stopping…'};
 $('download').onclick=async()=>{if(busy)return;const rows=photos.filter(p=>picked.has(p.id));if($('queueUploads').checked&&!$('remoteProfile').value){$('workflowPanel').open=true;notice('Choose or connect a cloud destination, or choose This computer only.','error');return;}if(!rows.length)return;const outside=rows.filter(p=>!filtered.some(f=>f.id===p.id)).length;if(outside&&!confirm('Download all '+rows.length+' selected photos, including '+outside+' outside the current filter?'))return;busy=true;stop=false;updateSelection();const bar=$('progress');$('progressWrap').hidden=false;bar.max=rows.length;bar.value=0;$('progressText').textContent='0 / '+rows.length;$('cancel').hidden=false;$('cancel').disabled=false;$('cancel').textContent='Stop after current';let failures=[],warnings=[],done=0,saved=0,bytes=0;const start=performance.now(),dateFolders=$('dateFolders').checked,queueUpload=$('queueUploads').checked;workflowButtons();try{await savePrefs()}catch(e){busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;updateSelection();workflowButtons();notice(e.message,'error');return}
@@ -436,16 +519,16 @@ for(const p of rows){if(stop)break;notice('Downloading '+(done+1)+' of '+rows.le
 if(currentMode==='smartphone'&&$('restoreAfter').checked&&(saved>0||stop)&&!workStatus?.manual_network){notice('Local downloads complete. Restoring internet and NordVPN…');try{await restoreInternet()}catch(e){warnings.push('Restore internet: '+e.message);workMessage(e.message,true)}}busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;render();workflowButtons();await pollWorkflow();const rest=rows.length-done;if(workStatus?.manual_network&&currentMode==='smartphone')warnings.push('Reconnect normal Wi-Fi and VPN, then click Confirm internet restored to allow uploads.');notice('Saved '+saved+' of '+rows.length+' photos'+(bytes?' ('+fileSize(bytes)+')':'')+'.'+(rest?' Stopped with '+rest+' remaining.':'')+(failures.length?'\n'+failures.join('\n'):'')+(warnings.length?'\n'+[...new Set(warnings)].join('\n'):''),failures.length||warnings.length?'error':'success')};
 let systemLoaded=false,systemInFlight=false,pollInFlight=false,workStatus=null,configDirty=false;
 const workflowFields=['manageWifi','manageVpn','restoreAfter','cameraProfile','internetProfile','remoteProfile','remoteFolder','queueUploads','autoUpload'];
-function prefs(){return {manage_wifi:$('manageWifi').checked,manage_vpn:$('manageVpn').checked,restore_after:$('restoreAfter').checked,camera_uuid:$('cameraProfile').value,internet_uuid:$('internetProfile').value,remote:$('remoteProfile').value,remote_folder:$('remoteFolder').value.trim()||'Sony-A6000',queue_uploads:$('queueUploads').checked,auto_upload:$('autoUpload').checked}}
+function prefs(){return {manage_wifi:$('manageWifi').checked,manage_vpn:$('manageVpn').checked,restore_after:$('restoreAfter').checked,camera_uuid:$('cameraProfile').value,internet_uuid:$('internetProfile').value,remote:$('remoteProfile').value,remote_folder:$('remoteFolder').value.trim()||'Sony-A6000',queue_uploads:$('queueUploads').checked,auto_upload:$('autoUpload').checked,ui:collectUi()}}
 function workMessage(msg,error=false){$('workMessage').textContent=msg;$('workMessage').style.color=error?'#ffc4bd':'var(--soft)'}
 function fillSelect(el,items,value,placeholder){el.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=placeholder;el.append(empty);for(const item of items){const opt=document.createElement('option');opt.value=item.value;opt.textContent=item.label;el.append(opt)}if(value&&!items.some(i=>i.value===value)){const old=document.createElement('option');old.value=value;old.textContent='Previously selected (unavailable): '+value;el.append(old)}el.value=value||''}
-function workflowButtons(){$('connectDrive').disabled=busy||workStatus?.cloud_setup?.state==='running'||Boolean(workStatus?.recovery||workStatus?.camera_active);$('testRemote').disabled=busy||Boolean(workStatus?.recovery||workStatus?.camera_active);for(const id of workflowFields)$(id).disabled=busy||Boolean(workStatus?.manual_network&&['manageWifi','manageVpn','cameraProfile','internetProfile'].includes(id));$('savePrefs').disabled=busy;$('restoreInternet').disabled=busy;$('refreshSystem').disabled=busy||systemInFlight;$('queueExisting').disabled=busy;$('retryUploads').disabled=busy||Boolean(workStatus?.camera_active)||Boolean(workStatus?.recovery)}
+function workflowButtons(){for(const id of ['prefTheme','prefAccent','prefMode','prefRange','prefSort','prefMedia','prefSaved','prefTile','prefGroup','prefFolders','useCurrentView','resetView','openWizard','originalSettings','changeFolder','nextFolder'])$(id).disabled=busy;$('connectDrive').disabled=busy||workStatus?.cloud_setup?.state==='running'||Boolean(workStatus?.recovery||workStatus?.camera_active);$('testRemote').disabled=busy||Boolean(workStatus?.recovery||workStatus?.camera_active);for(const id of workflowFields)$(id).disabled=busy||Boolean(workStatus?.manual_network&&['manageWifi','manageVpn','cameraProfile','internetProfile'].includes(id));$('savePrefs').disabled=busy;$('restoreInternet').disabled=busy;$('refreshSystem').disabled=busy||systemInFlight;$('queueExisting').disabled=busy;$('retryUploads').disabled=busy||Boolean(workStatus?.camera_active)||Boolean(workStatus?.recovery)}
 function applyWorkflow(data){workStatus=data;updateQuick();renderUploadDashboard(data);renderCloudSetup(data);const c=data.counts||{};const active=data.camera_active||data.recovery;$('workflowBadge').textContent=active?'Camera session / restore pending':(c.uploading?'Uploading':c.pending?'Backup pending':'Ready');$('queueCounts').textContent=(c.pending||0)+' pending · '+(c.uploading||0)+' uploading · '+(c.uploaded||0)+' uploaded · '+(c.failed||0)+' failed';const list=$('jobList');list.replaceChildren();for(const j of data.jobs||[]){const row=document.createElement('div');row.className='job-row';const left=document.createElement('div');const name=document.createElement('b');name.textContent=j.path;const dest=document.createElement('small');dest.textContent=j.remote+':'+j.dest+(j.verification?' · '+j.verification:'');left.append(name,dest);if(j.error){const err=document.createElement('small');err.className='job-error';err.textContent=j.error;left.append(err)}const status=document.createElement('span');status.className='job-status '+j.status;status.textContent=j.status;const controls=document.createElement('div');controls.className='job-controls';controls.append(status);if(j.status==='failed'){const retry=document.createElement('button');retry.textContent='Requeue';retry.onclick=()=>changeJob(j.id,'retry');controls.append(retry)}if(['pending','failed'].includes(j.status)){const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>changeJob(j.id,'remove');controls.append(remove)}row.append(left,controls);list.append(row)}workflowButtons()}
 let lastDriveReady='';
 function renderCloudSetup(d){const setup=d.cloud_setup||{};$('driveSetupStatus').textContent=setup.message||'';$('connectDrive').disabled=busy||setup.state==='running'||Boolean(d.recovery||d.camera_active);$('testRemote').disabled=busy||Boolean(d.recovery||d.camera_active);$('manualHint').hidden=!d.manual_network;if(d.manual_network)$('restoreInternet').textContent='Confirm internet restored';if(setup.state==='ready'&&lastDriveReady!==setup.remote&&!systemInFlight){refreshSystem(true)}}
 $('connectDrive').onclick=async()=>{try{if(!confirm('Open Google sign-in to create a new limited-access rclone remote?'))return;await api('setup-drive',{name:$('driveName').value.trim()||'SonyDrive'});await pollWorkflow()}catch(e){$('driveSetupStatus').textContent=e.message}};
 $('testRemote').onclick=async()=>{try{$('driveSetupStatus').textContent='Checking remote…';const d=await api('test-remote',{remote:$('remoteProfile').value});$('driveSetupStatus').textContent=d.message}catch(e){$('driveSetupStatus').textContent=e.message}};
-async function refreshSystem(force=false){if(systemInFlight)return;systemInFlight=true;workflowButtons();try{const d=await api('system-status',{});const selected=(!systemLoaded||force&&!configDirty)?d.settings:prefs();const ready=d.cloud_setup?.state==='ready'&&lastDriveReady!==d.cloud_setup.remote&&(d.remotes||[]).includes(d.cloud_setup.remote);if(ready){selected.remote=d.cloud_setup.remote;lastDriveReady=selected.remote;configDirty=true}const p=d.profiles||[];fillSelect($('cameraProfile'),p.filter(x=>x.kind==='wifi').map(x=>({value:x.uuid,label:x.name+(x.camera?' · DIRECT':'')})),selected.camera_uuid,'Auto-detect saved Sony DIRECT profile');fillSelect($('internetProfile'),p.filter(x=>!x.camera&&x.uuid!==selected.camera_uuid).map(x=>({value:x.uuid,label:x.name+' · '+x.kind})),selected.internet_uuid,'Remember current Wi-Fi automatically');fillSelect($('remoteProfile'),(d.remotes||[]).map(x=>({value:x,label:x})),selected.remote,'Choose an authorised remote');$('remoteFolder').value=selected.remote_folder||'Sony-A6000';$('manageWifi').checked=selected.manage_wifi;$('manageVpn').checked=selected.manage_vpn;$('restoreAfter').checked=selected.restore_after;$('queueUploads').checked=selected.queue_uploads;$('autoUpload').checked=selected.auto_upload;$('installHelp').textContent=d.rclone_installed===false?(d.platform==='win32'?'Install rclone with winget install Rclone.Rclone, then restart this app.':'Install rclone with your package manager (Debian: sudo apt install rclone), then refresh setup.'):'Existing remotes may be reused below.';$('systemLine').textContent=d.manual_network?'Manual network mode · use Wi-Fi and VPN controls in your operating system':(d.active?.length?'Active: '+d.active.map(x=>x.name).join(', '):'No active Wi-Fi/Ethernet profile reported')+' · NordVPN: '+(d.vpn?.state||'unknown')+(d.network_error?' · '+d.network_error:'');$('rcloneHint').textContent=d.rclone_error?'Rclone not ready: '+d.rclone_error:'Configure Google Drive using rclone config, then select your remote here.';systemLoaded=true;syncBackupChoice();applyWorkflow(d);if(ready)workMessage('Google Drive is connected. Choose your backup option and save files.');if(d.recovery&&!connected)workMessage('A previous camera session needs restoration. Select the internet profile if needed, then click Restore internet.',true)}catch(e){workMessage(e.message,true)}finally{systemInFlight=false;workflowButtons()}}
+async function refreshSystem(force=false){if(systemInFlight)return;systemInFlight=true;workflowButtons();try{const d=await api('system-status',{});const selected=(!systemLoaded||force&&!configDirty)?d.settings:prefs();const first=!uiLoaded;lastSystem=d;const ready=d.cloud_setup?.state==='ready'&&lastDriveReady!==d.cloud_setup.remote&&(d.remotes||[]).includes(d.cloud_setup.remote);if(ready){selected.remote=d.cloud_setup.remote;lastDriveReady=selected.remote;configDirty=true}const p=d.profiles||[];fillSelect($('cameraProfile'),p.filter(x=>x.kind==='wifi').map(x=>({value:x.uuid,label:x.name+(x.camera?' · DIRECT':'')})),selected.camera_uuid,'Auto-detect saved Sony DIRECT profile');fillSelect($('internetProfile'),p.filter(x=>!x.camera&&x.uuid!==selected.camera_uuid).map(x=>({value:x.uuid,label:x.name+' · '+x.kind})),selected.internet_uuid,'Remember current Wi-Fi automatically');fillSelect($('remoteProfile'),(d.remotes||[]).map(x=>({value:x,label:x})),selected.remote,'Choose an authorised remote');$('remoteFolder').value=selected.remote_folder||'Sony-A6000';$('manageWifi').checked=selected.manage_wifi;$('manageVpn').checked=selected.manage_vpn;$('restoreAfter').checked=selected.restore_after;$('queueUploads').checked=selected.queue_uploads;$('autoUpload').checked=selected.auto_upload;$('installHelp').textContent=d.rclone_installed===false?(d.platform==='win32'?'Install rclone with winget install Rclone.Rclone, then restart this app.':'Install rclone with your package manager (Debian: sudo apt install rclone), then refresh setup.'):'Existing remotes may be reused below.';$('systemLine').textContent=d.manual_network?'Manual network mode · use Wi-Fi and VPN controls in your operating system':(d.active?.length?'Active: '+d.active.map(x=>x.name).join(', '):'No active Wi-Fi/Ethernet profile reported')+' · NordVPN: '+(d.vpn?.state||'unknown')+(d.network_error?' · '+d.network_error:'');$('rcloneHint').textContent=d.rclone_error?'Rclone not ready: '+d.rclone_error:'Configure Google Drive using rclone config, then select your remote here.';systemLoaded=true;if(first)loadUi(selected.ui||{});wizardChecks(d);syncBackupChoice();applyWorkflow(d);if(first&&!uiCompleted)showWizard();if(ready)workMessage('Google Drive is connected. Choose your backup option and save files.');if(d.recovery&&!connected)workMessage('A previous camera session needs restoration. Select the internet profile if needed, then click Restore internet.',true)}catch(e){workMessage(e.message,true)}finally{systemInFlight=false;workflowButtons()}}
 async function pollWorkflow(){if(pollInFlight)return;pollInFlight=true;try{applyWorkflow(await api('workflow-status',queuePage()))}catch(e){workMessage('Workflow status unavailable: '+e.message,true)}finally{pollInFlight=false}}
 async function savePrefs(){const result=await api('configure',{preferences:prefs()});configDirty=false;return result}
 for(const id of workflowFields)$(id).onchange=()=>{configDirty=true;syncBackupChoice();updateSelection()};
@@ -492,6 +575,30 @@ $('localAll').onclick=()=>{for(const f of localRows)localPicked.set(f.path,f);re
 $('localClear').onclick=()=>{localPicked.clear();renderLocal()};
 $('localAdd').onclick=async()=>{if(localAdding||!localPicked.size)return;localAdding=true;renderLocal();let count=0,duplicates=0,errors=[];try{await savePrefs();for(const f of [...localPicked.values()]){try{const d=await api('queue-local',{path:f.path});d.queued?count++:duplicates++;localPicked.delete(f.path)}catch(e){errors.push(f.path+': '+e.message)}$('localMessage').textContent='Adding files: '+count+' added, '+duplicates+' already queued…'}}catch(e){errors.push(e.message)}finally{localAdding=false;renderLocal();$('localMessage').textContent=count+' added, '+duplicates+' already queued.'+(errors.length?' '+errors.join('; '):'');await pollWorkflow()}};
 
+const uiDefaults={setup_complete:false,theme:'system',accent:'amber',mode:'smartphone',sort:'newest',range:'all',media:'all',saved:'all',group:true,tile:200,date_folders:false,camera_address:'',air_path:'',air_ip:'auto',air_preset:'week',air_start:'',air_end:'',air_jpeg:true,air_raw:true,air_video:true,air_other:true};
+let uiLoaded=false,uiCompleted=false,wizardPage=0,wizardBusy=false,lastSystem=null;
+const uiFields={theme:'prefTheme',accent:'prefAccent',mode:'prefMode',sort:'prefSort',range:'prefRange',media:'prefMedia',saved:'prefSaved',group:'prefGroup',tile:'prefTile',date_folders:'prefFolders',camera_address:'address',air_path:'airPath',air_ip:'airIP',air_preset:'airDatePreset',air_start:'airStart',air_end:'airEnd',air_jpeg:'airJpeg',air_raw:'airRaw',air_video:'airVideo',air_other:'airOther'};
+function collectUi(){const result={setup_complete:uiCompleted};for(const [key,id] of Object.entries(uiFields)){const el=$(id),def=uiDefaults[key];result[key]=typeof def==='boolean'?Boolean(el.checked):typeof def==='number'?(Number(el.value)||def):String(el.value||def)}return result}
+function applyAppearance(){const theme=$('prefTheme').value||'system';const systemLight=typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme: light)').matches;document.documentElement.dataset.theme=theme==='system'?(systemLight?'light':'dark'):theme;document.documentElement.dataset.accent=$('prefAccent').value||'amber';$('prefTileValue').textContent=($('prefTile').value||200)+' px'}
+function applyGalleryDefaults(){range=$('prefRange').value||'all';rangeDay='';$('sort').value=$('prefSort').value||'newest';$('mediaFilter').value=$('prefMedia').value||'all';$('savedFilter').value=$('prefSaved').value||'all';$('group').checked=$('prefGroup').checked;$('dateFolders').checked=$('prefFolders').checked;$('tileSize').value=$('prefTile').value||'200';document.documentElement.style.setProperty('--tile',$('tileSize').value+'px')}
+function loadUi(saved){const values={...uiDefaults,...saved};uiCompleted=Boolean(values.setup_complete);for(const [key,id] of Object.entries(uiFields)){const el=$(id),v=values[key];if(typeof uiDefaults[key]==='boolean')el.checked=Boolean(v);else el.value=String(v)}$('transferMode').value=values.mode;applyAppearance();applyGalleryDefaults();updateMode();updateDates();render();uiLoaded=true}
+for(const id of ['prefTheme','prefAccent','prefTile'])$(id).onchange=()=>{applyAppearance();configDirty=true};
+for(const id of ['prefMode','prefSort','prefRange','prefMedia','prefSaved','prefGroup','prefFolders'])$(id).onchange=()=>{configDirty=true};
+$('useCurrentView').onclick=()=>{$('prefMode').value=$('transferMode').value||'smartphone';$('prefRange').value=Object.values(['all','latest','today','yesterday','week','month','unknown']).includes(range)?range:'all';$('prefSort').value=$('sort').value;$('prefMedia').value=$('mediaFilter').value;$('prefSaved').value=$('savedFilter').value;$('prefGroup').checked=$('group').checked;$('prefFolders').checked=$('dateFolders').checked;$('prefTile').value=$('tileSize').value;applyAppearance();configDirty=true;workMessage('Current gallery copied into defaults. Click Save settings.')};
+$('originalSettings').onclick=()=>{$('transferMode').value='airmtp';updateMode();$('airPanel').scrollIntoView?.({block:'start',behavior:'smooth'});workMessage('Original import options are above. Save settings to remember them.')};
+$('resetView').onclick=()=>{if(!confirm('Reset appearance and gallery defaults? Camera, cloud, network and saved data will be kept.'))return;for(const key of ['theme','accent','mode','sort','range','media','saved','group','tile','date_folders']){const el=$(uiFields[key]);const v=uiDefaults[key];if(typeof v==='boolean')el.checked=v;else el.value=String(v)}applyAppearance();applyGalleryDefaults();updateDates();render();configDirty=true;workMessage('Display defaults restored. Click Save settings to keep them.')};
+function wizardChecks(d){$('wizardPython').textContent=d.python_version?'Ready · Python '+d.python_version:'Ready';$('wizardAir').textContent=d.airmtp_available?'Ready':'Optional · not found';$('wizardRclone').textContent=d.rclone_installed?'Ready':'Optional · not found';$('wizardNetwork').textContent=d.manual_network?'Manual Wi-Fi / VPN':'Automatic controls available';$('prefOutput').textContent='Current download folder: '+(d.output_folder||folder);if(!$('nextFolder').value)$('nextFolder').value=d.next_output_folder||d.output_folder||'';$('wizardInstall').textContent=(d.airmtp_available?'':'For RAW/video: git clone https://github.com/shezi/airmtp.git ~/airmtp. ')+(d.rclone_installed?'':d.platform==='win32'?'For cloud backup: winget install Rclone.Rclone.':'For cloud backup: sudo apt install rclone (Debian).')||'Optional tools detected. You are ready.'}
+function wizardRender(){for(const [i,id] of ['wizardCheck','wizardCamera','wizardCloud'].entries())$(id).hidden=i!==wizardPage;$('wizardProgress').textContent='Step '+(wizardPage+1)+' of 3';$('wizardTitle').textContent=['Check your setup','Choose your camera mode','Choose where to save'][wizardPage];$('wizardBack').disabled=wizardPage===0||wizardBusy;$('wizardNext').textContent=wizardPage===2?'Finish setup':'Continue';$('wizardNext').disabled=wizardBusy;$('wizardSkip').disabled=wizardBusy;const m=$('wizardMode').value||'smartphone';$('wizardCameraHelp').textContent=m==='airmtp'?'Choose Send to Computer on your camera. Connect it and your computer to the same normal Wi-Fi. AirMTP must be installed for original media.':m==='inbox'?'Open already imported originals, even without a camera.':'Choose Send to Smartphone, then Select on Smartphone. Join the camera DIRECT Wi-Fi once.';$('wizardCloudHelp').textContent=$('wizardBackup').value==='drive'?($('remoteProfile').value?'Your selected cloud remote will be used for backup.':'After setup, open Settings to connect Google Drive or choose an existing remote.'):'Local-only transfers do not require a cloud account.'}
+function showWizard(){if(busy||$('setupWizard').open)return;wizardPage=0;$('wizardMode').value=$('prefMode').value||'smartphone';$('wizardBackup').value=$('queueUploads').checked?'drive':'local';$('wizardMessage').textContent='';if(lastSystem)wizardChecks(lastSystem);wizardRender();$('setupWizard').showModal()}
+async function finishWizard(skip=false){if(wizardBusy)return;wizardBusy=true;wizardRender();try{const ui=skip?{setup_complete:true}:{...collectUi(),setup_complete:true,mode:$('wizardMode').value||'smartphone'};const incoming={ui};if(!skip){const cloud=$('wizardBackup').value==='drive',remote=$('remoteProfile').value;if(cloud&&remote){incoming.queue_uploads=true;incoming.auto_upload=true;incoming.remote=remote}else if(!cloud){incoming.queue_uploads=false;incoming.auto_upload=false}}await api('configure',{preferences:incoming});uiCompleted=true;if(!skip){$('prefMode').value=ui.mode;$('transferMode').value=ui.mode;updateMode();if('queue_uploads' in incoming){$('queueUploads').checked=incoming.queue_uploads;$('autoUpload').checked=incoming.auto_upload;syncBackupChoice()}}$('setupWizard').close();if(!skip&&$('wizardBackup').value==='drive'&&!$('remoteProfile').value){openPanel('workflowPanel');workMessage('Select or connect a cloud account, then choose cloud backup when saving.')}updateSelection()}catch(e){$('wizardMessage').textContent='Could not save setup: '+e.message}finally{wizardBusy=false;wizardRender()}}
+$('changeFolder').onclick=async()=>{if(busy||!confirm('Use this folder on your next launch? Existing photos, settings and upload jobs remain in the old folder.'))return;try{const d=await api('next-output',{path:$('nextFolder').value});$('folderMessage').textContent=d.message+' Restart the app to use '+d.path+'.'}catch(e){$('folderMessage').textContent=e.message}};
+$('wizardBack').onclick=()=>{if(wizardPage>0){wizardPage--;wizardRender()}};
+$('wizardNext').onclick=()=>{if(wizardPage===2)return finishWizard();wizardPage++;wizardRender()};
+$('wizardSkip').onclick=()=>finishWizard(true);
+$('wizardMode').onchange=wizardRender;$('wizardBackup').onchange=wizardRender;
+$('wizardRefresh').onclick=()=>refreshSystem(true);
+$('openWizard').onclick=showWizard;
+
 function syncBackupChoice(){$('backupChoice').value=$('queueUploads').checked?($('autoUpload').checked?'drive':'later'):'local'}
 function updateQuick(){
  const c=workStatus?.counts||{}, hasLibrary=photos.length>0, active=Boolean(workStatus?.camera_active||workStatus?.recovery), cloud=$('queueUploads').checked, remote=$('remoteProfile').value;
@@ -517,7 +624,7 @@ $('airDatePreset').onchange=updateAirDates;
 function updateMode(){const mode=$('transferMode').value||'smartphone';$('airPanel').hidden=mode!=='airmtp';if(mode==='airmtp')updateAirDates();$('address').hidden=mode!=='smartphone';$('connect').textContent=mode==='airmtp'?'Import originals':mode==='inbox'?'Open local inbox':'Connect camera';$('modeHelp').textContent=mode==='airmtp'?'On the camera, choose Send to Computer. Both devices must be on the same home Wi-Fi.':mode==='inbox'?'Browse previous AirMTP imports without connecting a camera.':'On the camera, choose Send to Smartphone, then Select on Smartphone. Join its DIRECT Wi-Fi once if needed.';if(mode==='airmtp'&&!busy)notice('Join normal Wi-Fi on both devices, then choose Send to Computer on the camera.');else if(mode==='inbox'&&!busy)notice('Open locally imported originals without connecting the camera.');else if(!busy&&!connected)notice('Ready to connect when your camera is in sharing mode.');}
 $('transferMode').onchange=updateMode;
 $('mediaFilter').onchange=()=>filterChanged();
-updateMode();updateDates();render();refreshSystem();setInterval(pollWorkflow,2500);
+updateMode();updateDates();render();refreshSystem();if(typeof matchMedia==='function')matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',applyAppearance);setInterval(pollWorkflow,2500);
 </script></body></html>
 """
 
@@ -723,6 +830,48 @@ class Workflow:
                 "queue_uploads": False, "auto_upload": False, "camera_uuid": "",
                 "internet_uuid": "", "remote": "", "remote_folder": "Sony-A6000",
                 "vpn_required": False}
+    UI_DEFAULTS = {"setup_complete":False,"theme":"system","accent":"amber","mode":"smartphone",
+                   "sort":"newest","range":"all","media":"all","saved":"all","group":True,
+                   "tile":200,"date_folders":False,"camera_address":"","air_path":"",
+                   "air_ip":"auto","air_preset":"week","air_start":"","air_end":"",
+                   "air_jpeg":True,"air_raw":True,"air_video":True,"air_other":True}
+
+    @classmethod
+    def validate_ui(cls, incoming, existing=None):
+        if not isinstance(incoming,dict):
+            raise ValueError("Invalid display preferences.")
+        result={**cls.UI_DEFAULTS,**(existing or {})}
+        choices={"theme":("system","dark","light"),"accent":("amber","blue","green"),
+                 "mode":("smartphone","airmtp","inbox"),"sort":("newest","oldest","name","namedesc","largest","smallest","selected"),
+                 "range":("all","latest","today","yesterday","week","month","unknown"),
+                 "media":("all","jpeg","raw","video","other"),"saved":("all","new","saved","match","selected"),
+                 "air_preset":("week","month","all","custom")}
+        for key,value in incoming.items():
+            if key not in cls.UI_DEFAULTS:
+                raise ValueError("Unknown display preference: "+str(key))
+            if key in choices:
+                if value not in choices[key]:
+                    raise ValueError("Invalid preference: "+key)
+            elif key=="tile":
+                if type(value) is not int or not 130<=value<=340:
+                    raise ValueError("Thumbnail size must be between 130 and 340.")
+            elif type(cls.UI_DEFAULTS[key]) is bool:
+                if type(value) is not bool:
+                    raise ValueError("Invalid toggle: "+key)
+            else:
+                if not isinstance(value,str) or len(value)>500 or any(ord(c)<32 for c in value):
+                    raise ValueError("Invalid text preference: "+key)
+                if key=="camera_address" and value:
+                    value=private_address(value)
+                if key=="air_ip" and value and value!="auto":
+                    value=private_address(value)
+                if key in ("air_start","air_end") and value:
+                    value=date.fromisoformat(value).isoformat()
+            result[key]=value
+        if result["air_start"] and result["air_end"] and result["air_start"]>result["air_end"] and result["air_preset"]=="custom":
+            raise ValueError("Original import date range is reversed.")
+        return result
+
     def __init__(self, output, runner=None):
         self.output = Path(output).expanduser().resolve()
         self.runner = runner or self.command
@@ -812,6 +961,7 @@ class Workflow:
 
     def settings(self):
         result={**self.DEFAULTS, **self.get("preferences", {})}
+        result["ui"]={**self.UI_DEFAULTS,**result.get("ui",{})}
         if self.manual_network:
             result.update(manage_wifi=False,manage_vpn=False,camera_uuid="",internet_uuid="",vpn_required=False)
         return result
@@ -851,6 +1001,8 @@ class Workflow:
             current["remote"] = self.remote_name(str(incoming["remote"])) if incoming["remote"] else ""
         if "remote_folder" in incoming:
             current["remote_folder"] = self.remote_folder(incoming["remote_folder"])
+        if "ui" in incoming:
+            current["ui"]=self.validate_ui(incoming["ui"],current["ui"])
         if current["queue_uploads"] and not current["remote"]:
             raise ValueError("Choose an authorised rclone remote before enabling cloud backup.")
         if current["camera_uuid"] and current["camera_uuid"] == current["internet_uuid"]:
@@ -1208,6 +1360,16 @@ class Workflow:
         data["remotes"],data["rclone_error"]=self.remotes()
         data["platform"]=sys.platform
         data["rclone_installed"]=bool(shutil.which("rclone")) or not self.real_commands
+        try:
+            data["airmtp_available"]=bool(AirMTP.script(self.settings()["ui"]["air_path"]))
+        except (RuntimeError,ValueError,OSError):
+            data["airmtp_available"]=False
+        data["python_version"]=sys.version.split()[0]
+        data["output_folder"]=str(self.output)
+        try:
+            data["next_output_folder"]=str(next_output_folder())
+        except ValueError:
+            data["next_output_folder"]=""
         return data
 
     def can_upload(self):
@@ -1605,7 +1767,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int_or(self.headers.get("Content-Length"))
-            if not 0 < length < 4096:
+            if not 0 < length < 16384:
                 raise ValueError("Invalid request.")
             body = json.loads(self.rfile.read(length))
             state = self.server.state
@@ -1633,6 +1795,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if tail == "test-remote":
                 self.json_reply(state.workflow.test_remote(str(body.get("remote",""))))
+                return
+            if tail == "next-output":
+                with state.lock:
+                    if state.workflow.camera_active or state.workflow.get("recovery") or state.workflow.summary()["counts"].get("uploading",0):
+                        raise RuntimeError("Finish the active camera or upload session before changing folders.")
+                    path=set_next_output_folder(body.get("path"))
+                    self.json_reply({"path":str(path),"message":"Folder saved for next launch. Current files and queue are unchanged."})
                 return
             if tail == "system-status":
                 self.json_reply(state.workflow.system_status())
@@ -1673,12 +1842,16 @@ def main():
     parser = argparse.ArgumentParser(description="Browse Sony JPEGs or import original media through AirMTP.")
     parser.add_argument("--address", default="", help="Camera IPv4 address; default auto-detect.")
     parser.add_argument("--port", type=int, default=64321, help="Camera SOAP port.")
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--output", type=Path, default=None, help="Override the saved download folder.")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     if args.address:
         private_address(args.address)
-    state = State(args.output.expanduser().resolve(), args.address, args.port)
+    try:
+        output=args.output.expanduser().resolve() if args.output is not None else next_output_folder()
+    except ValueError as exc:
+        parser.error(str(exc))
+    state = State(output, args.address, args.port)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.state = state
     server.prefix = "/" + secrets.token_urlsafe(24) + "/"
