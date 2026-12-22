@@ -533,12 +533,12 @@ class AirMTP:
     in a private local inbox for subsequent browsing, selection and copying.
     """
     def __init__(self, output):
-        self.output = output
-        self.inbox = output / STAGING_NAME
+        self.output = Path(output).expanduser().resolve()
+        self.inbox = self.output / STAGING_NAME
         self.photos = []
         self.lock = threading.RLock()
         self.inbox.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self.inbox.is_symlink() or not self.inbox.resolve().is_relative_to(output):
+        if self.inbox.is_symlink() or not self.inbox.resolve().is_relative_to(self.output):
             raise ValueError("Unsafe AirMTP inbox path.")
 
     @staticmethod
@@ -694,7 +694,7 @@ class Workflow:
                 "internet_uuid": "", "remote": "", "remote_folder": "Sony-A6000",
                 "vpn_required": False}
     def __init__(self, output, runner=None):
-        self.output = output
+        self.output = Path(output).expanduser().resolve()
         self.runner = runner or self.command
         self.real_commands = runner is None
         self.manual_network = self.real_commands and (not sys.platform.startswith("linux") or not shutil.which("nmcli"))
@@ -1333,12 +1333,12 @@ class Workflow:
 
 class State:
     def __init__(self, output, address, port):
-        self.output = output
+        self.output = Path(output).expanduser().resolve()
         self.address = address
         self.port = port
         self.camera = None
         self.lock = threading.Lock()
-        self.history_file = output / ".sony-picker-history.json"
+        self.history_file = self.output / ".sony-picker-history.json"
         self.history = {}
         self.history_warning = ""
         self.load_history()
