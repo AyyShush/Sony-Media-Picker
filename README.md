@@ -12,6 +12,12 @@ A local-first, browser-based wireless camera importer for Linux and Windows, wit
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
 - Local copies are retained. No cloud deletion or overwriting is performed.
 
+## Start here
+
+1. Choose Photos (JPEG), Originals (RAW/video), or Previously imported originals. Follow the camera instructions displayed in the app and click Connect or Import.
+2. Select the files you want, or use Select new files to add unimported files matching the current filter. For AirMTP, the last seven days are selected by default; change the date preset to import older media.
+3. Choose This computer only, This computer + cloud backup, or This computer + queue for later. Click Save selected photos (or Save & queue backup). Cloud backup is optional. New cloud accounts can be connected under Settings. Uploads, network restoration and advanced filters remain available separately.
+
 ## Quick start (Debian / Ubuntu)
 
 ```bash
