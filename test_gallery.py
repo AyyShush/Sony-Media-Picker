@@ -39,7 +39,7 @@ assert len(photos)==1
 p=photos[0]
 assert p['thumb'].endswith('/thumb') and p['full'].endswith('/full') and p['preview'].endswith('/preview')
 with tempfile.TemporaryDirectory() as t:
-    output=Path(t)
+    output=Path(t).resolve()
     state=app.State(output,'',mock.server_port)
     # Use mock loopback solely inside test, production rejects manual loopback IP.
     app.private_address=lambda ip:ip
@@ -50,7 +50,10 @@ with tempfile.TemporaryDirectory() as t:
     base=origin+server.prefix
     def post(path,data):
         r=urllib.request.Request(base+path,data=json.dumps(data).encode(),headers={'Origin':origin,'Content-Type':'application/json'})
-        with urllib.request.urlopen(r) as ret:return json.load(ret)
+        try:
+            with urllib.request.urlopen(r) as ret:return json.load(ret)
+        except urllib.error.HTTPError as exc:
+            raise AssertionError(exc.read().decode()) from exc
     assert b'Sony Photo Picker' in urllib.request.urlopen(base).read()
     assert len(post('connect',{'address':'127.0.0.1'})['photos'])==1
     assert urllib.request.urlopen(base+'photo/0/thumb').read()==jpg
