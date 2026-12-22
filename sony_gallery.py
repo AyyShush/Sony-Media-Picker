@@ -1491,7 +1491,7 @@ class State:
         name = camera.download(photo, target)
         path = target / name
         warning = self.record_save(photo, path)
-        relative = str(path.relative_to(self.output))
+        relative = path.relative_to(self.output).as_posix()
         queued = False
         if queue_upload:
             try:
