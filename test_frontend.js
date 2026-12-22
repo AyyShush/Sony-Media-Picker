@@ -19,14 +19,24 @@ for(const match of html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g))elements[ma
 elements.sort.value='newest';elements.savedFilter.value='all';elements.group.checked=true;elements.tileSize.value='200';
 const options=['all','latest','today','yesterday','week','month','custom','unknown'].map(r=>{const b=new Element('button');b.dataset.range=r;const n=new Element('span');n.className='n';b.append(n);return b});
 const doc={getElementById:id=>elements[id],querySelectorAll:sel=>sel==='.date-option'?options:elements.gallery.querySelectorAll(sel),createElement:tag=>new Element(tag),createTextNode:text=>({textContent:text}),documentElement:new Element('html'),addEventListener(){}};
-let savedCalls=[],restoreCalls=0,connectCalls=[],settingsCalls=0;const fixtures=[];let settings={manage_wifi:true,manage_vpn:true,restore_after:true,camera_uuid:'11111111-1111-1111-1111-111111111111',internet_uuid:'22222222-2222-2222-2222-222222222222',remote:'gdrive',remote_folder:'Sony-A6000',queue_uploads:true,auto_upload:true};const status=()=>({counts:{pending:savedCalls.length},jobs:[],settings:{...settings},recovery:null,camera_active:false,profiles:[{uuid:settings.camera_uuid,kind:'wifi',name:'DIRECT-A6000',camera:true},{uuid:settings.internet_uuid,kind:'wifi',name:'Home Wi-Fi',camera:false}],active:[],vpn:{state:'connected'},remotes:['gdrive']});
-const ctx=vm.createContext({document:doc,console,Intl,Date,performance,setInterval:()=>0,confirm:()=>true,fetch:async(path,req)=>{const body=JSON.parse(req.body);const ok=data=>({ok:true,json:async()=>data});if(path==='system-status'||path==='workflow-status')return ok(status());if(path==='configure'){settingsCalls++;settings={...settings,...body.preferences};return ok(settings)}if(path==='restore'){restoreCalls++;return ok({message:'Restored',settings})}if(path==='connect'){connectCalls.push(body);return ok({address:'10.0.0.1',folder:'/mock',photos:fixtures.map(x=>({...x}))})}if(path==='save'){savedCalls.push(body);return ok({bytes:1000,saved:'file.jpg'})}throw Error(path)}});
+let savedCalls=[],restoreCalls=0,connectCalls=[],settingsCalls=0;const fixtures=[];let libraryFixture=[{key:'a',name:'test.jpg',path:'Trip/test.jpg',size:100,date:'2026-12-22',day:'2026-12-22',date_source:'capture',media:'jpeg',format:'JPG',preview:true},{key:'b',name:'clip.mp4',path:'Trip/clip.mp4',size:200,date:'2026-12-21',day:'2026-12-21',date_source:'modified',media:'video',format:'MP4',video:true}];let transferProfiles={};let settings={manage_wifi:true,manage_vpn:true,restore_after:true,camera_uuid:'11111111-1111-1111-1111-111111111111',internet_uuid:'22222222-2222-2222-2222-222222222222',remote:'gdrive',remote_folder:'Sony-A6000',queue_uploads:true,auto_upload:true};const status=()=>({counts:{pending:savedCalls.length},jobs:[],settings:{...settings},recovery:null,camera_active:false,profiles:[{uuid:settings.camera_uuid,kind:'wifi',name:'DIRECT-A6000',camera:true},{uuid:settings.internet_uuid,kind:'wifi',name:'Home Wi-Fi',camera:false}],active:[],vpn:{state:'connected'},remotes:['gdrive']});
+const ctx=vm.createContext({document:doc,console,Intl,Date,performance,setInterval:()=>0,confirm:()=>true,fetch:async(path,req)=>{const body=JSON.parse(req.body);const ok=data=>({ok:true,json:async()=>data});if(path==='library')return ok({files:libraryFixture,folder:'/mock'});if(path==='transfer-profiles'){if(body.action==='save')transferProfiles[body.name]=body.values;if(body.action==='delete')delete transferProfiles[body.name];return ok({profiles:transferProfiles})}if(path==='system-status'||path==='workflow-status')return ok(status());if(path==='configure'){settingsCalls++;settings={...settings,...body.preferences};return ok(settings)}if(path==='restore'){restoreCalls++;return ok({message:'Restored',settings})}if(path==='connect'){connectCalls.push(body);return ok({address:'10.0.0.1',folder:'/mock',photos:fixtures.map(x=>({...x}))})}if(path==='save'){savedCalls.push(body);return ok({bytes:1000,saved:'file.jpg'})}throw Error(path)}});
 vm.runInContext(js,ctx);
 function run(code){return vm.runInContext(code,ctx)}
 for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?'':run('dayAgo('+delta+')');fixtures.push({id:i,name:'DSC000'+(i+1)+'.jpg',day,date:day?day+'T'+(i===0?'15':'12')+':00:00':'',size:1000+i,quality:'6000x4000',import_status:i===4?'match':'new'})}
 (async()=>{
  await new Promise(r=>setImmediate(r));
  assert.equal(elements.filterPanel.hidden,true);
+ assert.equal(elements.layout.hidden,true);
+ assert.equal(run('libraryRows.length'),2);
+ elements.libType.value='video';elements.libType.onchange();assert.equal(run('libraryFiltered.length'),1);
+ run('openLibPreview(libraryFiltered[0])');assert.equal(elements.libVideo.hidden,false);
+ assert.equal(elements.libVideo.src,'library-file/b/view');
+ elements.libClose.onclick();elements.libType.value='all';elements.libType.onchange();
+ elements.libSearch.value='test.jpg';elements.libSearch.oninput();assert.equal(run('libraryFiltered.length'),1);
+ elements.libAll.onclick();assert.equal(run('libraryPicked.size'),1);elements.libClear.onclick();
+ elements.navImport.onclick();assert.equal(elements.libraryScreen.hidden,true);
+ 
  assert.equal(elements.setupWizard.open,true);
  await elements.wizardSkip.onclick();
  assert.equal(elements.setupWizard.open,false);
@@ -44,6 +54,9 @@ for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?
  elements.transferMode.value='airmtp';elements.transferMode.onchange();assert.equal(elements.airStart.value,run('dayAgo(6)'));assert.equal(elements.airEnd.value,run('dayAgo(0)'));
  elements.airDatePreset.value='all';elements.airDatePreset.onchange();assert.equal(elements.airStart.value,'');assert.equal(elements.airEnd.value,'');
  elements.transferMode.value='smartphone';elements.transferMode.onchange();
+ elements.profileName.value='Holiday';await elements.saveProfile.onclick();assert.equal(transferProfiles.Holiday.ui.mode,'smartphone');
+ elements.remoteFolder.value='Something else';elements.transferProfile.value='Holiday';await elements.applyProfile.onclick();assert.equal(elements.remoteFolder.value,'Sony-A6000');
+ await elements.removeProfile.onclick();assert.equal(Object.keys(transferProfiles).length,0);
  await elements.connect.onclick();
  assert.equal(elements.filterPanel.hidden,false);
  elements.selectNew.onclick();assert.equal(run('picked.size'),run("photos.filter(p=>p.import_status==='new').length"));elements.clear.onclick();
