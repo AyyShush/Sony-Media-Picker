@@ -1,0 +1,80 @@
+import tempfile, ast
+from pathlib import Path
+import sony_gallery as app
+from test_workflow import Runner, CAM, HOME
+
+with tempfile.TemporaryDirectory() as tmp:
+    out = Path(tmp) / "media"
+    r = Runner()
+    flow = app.Workflow(out, r)
+    prefs = dict(camera_uuid=CAM, internet_uuid=HOME, remote="gdrive", remote_folder="Trip",
+                 queue_uploads=True, auto_upload=True)
+    flow.configure(prefs)
+    flow.prepare(airmtp=True)
+    assert r.active == HOME and r.vpn == "disconnected"
+    assert not any(a[0] == "nmcli" and "up" in a for a in r.log)
+    assert not flow.can_upload()[0]
+    script = Path(tmp) / "airmtp.py"
+    script.write_text("""
+import sys
+from pathlib import Path
+a=sys.argv
+assert a[a.index('--action')+1]=='getfiles'
+assert a[a.index('--startdate')+1]=='12/20/26'
+assert a[a.index('--enddate')+1]=='12/22/26'
+assert a[a.index('--ipaddress')+1]=='auto'
+assert a[a.index('--downloadhistory')+1]=='ignore'
+assert a[a.index('--camerasleepwhendone')+1]=='yes'
+p=Path(a[a.index('--outputdir')+1])/'20261221'/'142030'/'1'
+p.mkdir(parents=True)
+for n,b in [('DSC00001.JPG',b'\\xff\\xd8jpeg'),('DSC00001.ARW',b'RAWoriginal'),('C0001.MP4',b'videooriginal'),('C0002.MTS',b'AVCHD')]:
+    (p/n).write_bytes(b)
+print('Transferred four')
+""")
+    a = app.AirMTP(out)
+    args = a.options(dict(ip="auto", start="2026-12-20", end="2026-12-22", types=["jpeg","raw","video"]))
+    a.ingest(a.script(str(script)), args, flow)
+    flow.restore()
+    assert r.active == HOME and r.vpn == "connected"
+    assert flow.can_upload()[0]
+    a.catalogue()
+    assert len(a.photos) == 4
+    assert {p["media"] for p in a.photos} == {"jpeg","raw","video"}
+    assert all(p["date"] == "2026-12-21T14:20:30" for p in a.photos)
+    assert flow.enqueue_existing()["queued"] == 0
+    for p in a.photos:
+        try: flow.enqueue(str(p["local"].relative_to(out)))
+        except ValueError: pass
+        else: raise AssertionError("Inbox must never be queued")
+    state = app.State(out, "", 64321)
+    state._workflow = flow
+    result = state.airmtp_connect({}, {}, browse=True)
+    assert result["mode"] == "airmtp"
+    raw = next(p for p in result["photos"] if p["media"] == "raw")
+    video = next(p for p in result["photos"] if p["media"] == "video")
+    jpeg = next(p for p in state.camera.photos if p["media"] == "jpeg")
+    assert state.camera.preview(jpeg).startswith(b"\xff\xd8")
+    for p in [raw, video]:
+        got = state.save(p["id"], True, True)
+        assert (out / got["saved"]).read_bytes() == state.camera.photos[p["id"]]["local"].read_bytes()
+        assert got["queued"]
+    assert flow.summary()["counts"] == {"pending": 2}
+    state.save(raw["id"], True, False)
+    assert len(list((out / "2026-12-21").glob("*.ARW"))) == 2
+    assert flow.process_one() and flow.process_one()
+    assert len(r.cloud) == 2
+    # Failed partial files stay quarantined.
+    script.write_text("import sys; from pathlib import Path; (Path(sys.argv[sys.argv.index('--outputdir')+1])/'bad.MP4').write_bytes(b'partial'); sys.exit(1)")
+    try: a.ingest(script, args, flow)
+    except RuntimeError: pass
+    else: raise AssertionError("Failed import")
+    assert len(a.catalogue()) == 4
+    assert list(a.inbox.glob("partial-*"))
+    try: a.options(dict(ip="8.8.8.8"))
+    except ValueError: pass
+    else: raise AssertionError("External address")
+    try: a.options(dict(start="2026-12-22",end="2026-12-21"))
+    except ValueError: pass
+    else: raise AssertionError("Inverted dates")
+
+print("PASS: AirMTP command, originals, inbox, network and failure handling.")
