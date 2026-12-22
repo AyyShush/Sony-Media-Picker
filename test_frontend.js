@@ -27,6 +27,16 @@ for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?
 (async()=>{
  await new Promise(r=>setImmediate(r));
  assert.equal(elements.filterPanel.hidden,true);
+ assert.equal(elements.setupWizard.open,true);
+ await elements.wizardSkip.onclick();
+ assert.equal(elements.setupWizard.open,false);
+ assert.equal(settings.ui.setup_complete,true);
+ elements.openWizard.onclick();
+ assert.equal(elements.setupWizard.open,true);
+ await elements.wizardSkip.onclick();
+ elements.prefTheme.value='light';elements.prefTheme.onchange();
+ assert.equal(doc.documentElement.dataset.theme,'light');
+ assert.equal(run('collectUi().theme'),'light');
  elements.backupChoice.value='local';elements.backupChoice.onchange();assert.equal(run('prefs().queue_uploads'),false);assert.equal(run('prefs().auto_upload'),false);
  elements.backupChoice.value='drive';elements.backupChoice.onchange();assert.equal(run('prefs().queue_uploads'),true);assert.equal(run('prefs().auto_upload'),true);
  elements.backupChoice.value='later';elements.backupChoice.onchange();assert.equal(run('prefs().queue_uploads'),true);assert.equal(run('prefs().auto_upload'),false);
