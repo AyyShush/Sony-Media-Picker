@@ -12,11 +12,13 @@ A local-first, browser-based wireless camera importer for Linux and Windows, wit
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
 - Local copies are retained. No cloud deletion or overwriting is performed.
 
-## Start here
+## First launch and preferences
 
-1. Choose Photos (JPEG), Originals (RAW/video), or Previously imported originals. Follow the camera instructions displayed in the app and click Connect or Import.
-2. Select the files you want, or use Select new files to add unimported files matching the current filter. For AirMTP, the last seven days are selected by default; change the date preset to import older media.
-3. Choose This computer only, This computer + cloud backup, or This computer + queue for later. Click Save selected photos (or Save & queue backup). Cloud backup is optional. New cloud accounts can be connected under Settings. Uploads, network restoration and advanced filters remain available separately.
+The first launch opens a three-step setup guide, with dependency checks, your usual camera mode and optional cloud backup. You can skip the guide or reopen it from Settings. Optional tools must still be installed separately.
+
+Under Settings, choose your theme, accent colour, thumbnail size, default camera mode, date range, sort order, media and saved-file filters, date grouping and download subfolders. Save settings to remember your preferences, or use the current gallery as your default. Original import settings retain AirMTP paths, camera addresses and media/date choices. Existing network and cloud settings remain available.
+
+To change your download location, create the destination folder, enter its absolute path in Settings and choose **Use folder next launch**. Restart the app to apply the change. Media, history, preferences and upload queues remain in their original folder, so finish pending uploads before switching. Return to the old folder to access its settings and queue. An explicit `--output` command-line argument overrides the saved folder.
 
 ## Quick start (Debian / Ubuntu)
 
