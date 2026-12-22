@@ -73,3 +73,17 @@ with tempfile.TemporaryDirectory() as tmp:
         else: raise AssertionError(invalid)
         assert app.next_output_folder(config)==root / "media"
 print("PASS: persisted setup and preferences, invalid values rejected, partial updates and next-launch folder.")
+
+with tempfile.TemporaryDirectory() as tmp:
+    flow=app.Workflow(Path(tmp),CloudRunner())
+    profile={"ui":{"mode":"airmtp","air_preset":"all","air_raw":True,"air_video":True},
+             "remote":"gdrive","remote_folder":"Vacation/Caracas","queue_uploads":True,"auto_upload":False}
+    saved=flow.transfer_profiles("save","Holiday RAW",profile)["profiles"]["Holiday RAW"]
+    assert saved["remote_folder"]=="Vacation/Caracas" and saved["ui"]["mode"]=="airmtp"
+    assert not flow.settings()["queue_uploads"] # saving a preset must not activate it
+    assert app.Workflow(Path(tmp),CloudRunner()).transfer_profiles()["profiles"]["Holiday RAW"]==saved
+    try: flow.transfer_profiles("save","Unsafe",{"remote_folder":"../outside"})
+    except ValueError: pass
+    else: raise AssertionError("invalid destination")
+    assert flow.transfer_profiles("delete","Holiday RAW")["profiles"]=={}
+print("PASS: named transfer profiles, validation, persistence and removal without changing active setup.")
