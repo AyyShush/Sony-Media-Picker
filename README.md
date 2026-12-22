@@ -12,6 +12,16 @@ A local-first, browser-based wireless camera importer for Linux and Windows, wit
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
 - Local copies are retained. No cloud deletion or overwriting is performed.
 
+## Local library and transfer profiles
+
+The app now opens in **Library**, a fully offline view of media saved under the active download folder, including files saved by earlier versions. Use Refresh library to rescan after external file changes. Browse by date, folder, media type, file size or filename; select existing files for backup without copying them again. The Originals inbox button opens the previously imported AirMTP batches separately. Hidden files, partial imports and symbolic links are excluded from the saved-media view.
+
+JPEG and PNG previews are displayed in the browser; supported MP4/MOV codecs can be played and seeked. Other originals, including RAW, can be downloaded unchanged and opened in a compatible viewer. Newly imported photos retain their capture dates in history. Older files use available capture metadata, dated folders or modification time, marked as such. Optional Pillow (`sudo apt install python3-pil` on Debian or `py -m pip install Pillow` on Windows) provides resized thumbnails and EXIF date extraction; the app still runs without it.
+
+In **Import**, configure your transfer mode, date/type filters, AirMTP options, Wi-Fi/VPN settings, backup remote and cloud folder, then enter a name and click Save current setup as profile. Apply a profile to reuse those settings or remove it without deleting any files. Profiles are stored in the active download folder's existing workflow database. Applying a profile requires the camera session to be finished. Existing queued jobs keep their original cloud destination.
+
+Cloud folders can be named directly in the Library or in connection and backup settings (for example `Holidays/Venezuela 2026`). Google Drive and supported file-storage remotes use the existing verified upload queue. Google Photos has separate APIs and is not integrated into the verified queue; the app provides a link for manual uploads.
+
 ## First launch and preferences
 
 The first launch opens a three-step setup guide, with dependency checks, your usual camera mode and optional cloud backup. You can skip the guide or reopen it from Settings. Optional tools must still be installed separately.
