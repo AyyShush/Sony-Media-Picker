@@ -1,0 +1,93 @@
+# Sony Media Picker
+
+A local-first, browser-based wireless camera importer for Linux and Windows, with original-media support through AirMTP and optional rclone cloud backups. No hosted service, server account or Python package dependencies.
+
+## Features
+
+- Sony DIRECT: browse JPEG thumbnails and select photos before downloading.
+- AirMTP: import date/type-filtered batches of original images, RAW and videos to a local inbox; review and save individual files afterward.
+- Offline inbox, capture-date groups, search, sorting, file-type filters and import history.
+- NetworkManager Wi-Fi and optional NordVPN management, with persistent recovery.
+- Upload center: choose saved local files, inspect queue totals, progress, speed and estimated time, filter/search jobs, pause after the current upload, requeue failures and remove pending jobs.
+- rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
+- Local copies are retained. No cloud deletion or overwriting is performed.
+
+## Quick start (Debian / Ubuntu)
+
+```bash
+sudo apt install python3 git rclone network-manager
+python3 sony_gallery.py
+```
+
+Python 3.10+ recommended. The script serves a local browser interface bound to 127.0.0.1. Optional NordVPN integration requires the separately installed NordVPN CLI. Do not expose the local interface using a proxy or public port.
+
+### Windows quick start
+
+Install Python 3.10+ from [python.org](https://www.python.org/downloads/windows/) and rclone from [rclone.org](https://rclone.org/downloads/), or use Windows Package Manager:
+
+```powershell
+winget install Python.Python.3.12
+winget install Rclone.Rclone
+```
+
+Restart the terminal after installing. Double-click `start-windows.bat`, or run `py -3 sony_gallery.py`. Linux users can run `sh start-linux.sh`.
+
+Windows (and Linux systems without NetworkManager) use manual network mode. Join the camera Wi-Fi using OS controls, pause VPN if necessary, and reconnect your normal network afterwards. Click **Confirm internet restored** before cloud uploads can continue. No automatic Windows Wi-Fi/VPN changes are attempted. AirMTP uses normal Wi-Fi and can finish without switching networks. Camera discovery uses known Sony addresses as a fallback; enter its private IPv4 address if necessary.
+
+### Sony DIRECT (JPEG)
+
+On the camera, choose **Send to Smartphone > Select on Smartphone**. Join its DIRECT Wi-Fi on the laptop at least once to save the network profile. Select Sony DIRECT in the app, select your normal internet profile and connect. On a Sony A6000 the camera often uses 10.0.0.1. Automatic discovery is also available.
+
+### Original media (AirMTP)
+
+Install the independent [AirMTP project](https://github.com/shezi/airmtp):
+
+```bash
+git clone https://github.com/shezi/airmtp.git ~/airmtp
+```
+
+Choose **Send to Computer** on the camera, with the camera and computer joined to the same ordinary Wi-Fi network. Select AirMTP mode in the application; set the file types and date range, then import. You can specify the script path and private camera IP manually if auto discovery fails.
+
+Sony cameras may require one-time USB registration using Sony software. MTP format availability varies by camera and firmware. Sony MTP sessions can end after each invocation; this app imports a batch first, then supports individual selection from the local inbox. RAW and video previews use format placeholders. Inbox copies remain on disk, so account for extra storage.
+
+### Google Drive or another cloud remote
+
+**Recommended:** while online, click **Connect Google Drive** inside the application. Choose a new remote name, complete Google sign-in in your browser, then select the verified remote and save settings. This uses rclone’s built-in OAuth client and limited `drive.file` scope. No manual OAuth client credentials are needed. A connection test lists directories without uploading files. If browser authorization fails, use the manual configuration below.
+
+Manual rclone configuration:
+```bash
+rclone config
+rclone listremotes
+```
+
+Select your authorized remote and destination folder in the app. Use the limited `drive.file` scope for a dedicated backup folder created by rclone if using Google Drive. Choose a known internet network profile. Enable queueing during imports or use **Add local files** in the upload center. Uploads wait for network recovery. Pause takes effect after the current file; removing a job does not delete the file. A retry starts the file again if rclone cannot resume it.
+
+### Local files
+
+Default destination: `~/Pictures/Sony-A6000`. Override it with:
+```bash
+python3 sony_gallery.py --output ~/Pictures/Camera
+```
+
+The app keeps settings, import history, the queue database and AirMTP inbox in that directory. Do not publish these files or your rclone configuration, tokens, camera media or network details. Do not run the app as root.
+
+## Tests
+
+```bash
+python3 -m py_compile sony_gallery.py
+python3 test_gallery.py
+python3 test_airmtp.py
+python3 test_upload_center.py
+python3 test_portable.py
+python3 -c "import sony_gallery as s; from pathlib import Path; Path('page.js').write_text(s.PAGE.split('<script>')[1].split('</script>')[0])"
+node --check page.js
+node test_frontend.js
+```
+
+Tests use simulated camera/rclone/network operations. Hardware, browser OAuth and cloud interoperability must still be confirmed on the target system. Windows support is designed for standard Python and rclone; real camera testing on Windows remains pending.
+
+## Credits
+
+The original camera interface uses Sony's UPnP ContentDirectory protocol. References: [ImagingEdge4Linux](https://github.com/schorschii/ImagingEdge4Linux) and [sony-a7](https://github.com/max-mapper/sony-a7). The optional separate transfer engine is [AirMTP](https://github.com/shezi/airmtp). Cloud transfer uses [rclone](https://rclone.org/). No third-party engine source is bundled.
+
+This is an independent project, not affiliated with Sony, NordVPN or Google.
