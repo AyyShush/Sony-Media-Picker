@@ -1,0 +1,44 @@
+const vm=require('vm'), fs=require('fs'), assert=require('assert');
+class Element{
+ constructor(tag='div'){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.className='';this.value='';this.textContent='';this.hidden=false;this.checked=false;this.style={setProperty(){}};this.classList={toggle:(c,on)=>{let cs=new Set(this.className.split(' ').filter(Boolean));if(on??!cs.has(c))cs.add(c);else cs.delete(c);this.className=[...cs].join(' ')}}}
+ append(...items){for(const item of items){this.children.push(item);if(item&&typeof item==='object')item.parent=this}}
+ replaceChildren(...items){this.children=[];this.append(...items)}
+ querySelector(sel){return this.querySelectorAll(sel)[0]||null}
+ querySelectorAll(sel){let out=[];for(const item of this.children){if(!(item instanceof Element))continue;if(sel[0]==='.'&&item.className.split(' ').includes(sel.slice(1)))out.push(item);out.push(...item.querySelectorAll(sel))}return out}
+ setAttribute(k,v){this.attributes[k]=v}
+ removeAttribute(k){delete this[k]}
+ closest(sel){let item=this;while(item){if(sel[0]==='.'&&item.className.split(' ').includes(sel.slice(1)))return item;item=item.parent}return null}
+ addEventListener(){}
+ showModal(){this.open=true}
+ close(){this.open=false}
+}
+const html=fs.readFileSync('sony_gallery.py','utf8').split('PAGE = r"""')[1].split('"""')[0];
+const js=fs.readFileSync('page.js','utf8');
+const elements={};
+for(const match of html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g))elements[match[2]]=new Element(match[1]);
+elements.sort.value='newest';elements.savedFilter.value='all';elements.group.checked=true;elements.tileSize.value='200';
+const options=['all','latest','today','yesterday','week','month','custom','unknown'].map(r=>{const b=new Element('button');b.dataset.range=r;const n=new Element('span');n.className='n';b.append(n);return b});
+const doc={getElementById:id=>elements[id],querySelectorAll:sel=>sel==='.date-option'?options:elements.gallery.querySelectorAll(sel),createElement:tag=>new Element(tag),createTextNode:text=>({textContent:text}),documentElement:new Element('html'),addEventListener(){}};
+let savedCalls=[],restoreCalls=0,connectCalls=[],settingsCalls=0;const fixtures=[];let settings={manage_wifi:true,manage_vpn:true,restore_after:true,camera_uuid:'11111111-1111-1111-1111-111111111111',internet_uuid:'22222222-2222-2222-2222-222222222222',remote:'gdrive',remote_folder:'Sony-A6000',queue_uploads:true,auto_upload:true};const status=()=>({counts:{pending:savedCalls.length},jobs:[],settings:{...settings},recovery:null,camera_active:false,profiles:[{uuid:settings.camera_uuid,kind:'wifi',name:'DIRECT-A6000',camera:true},{uuid:settings.internet_uuid,kind:'wifi',name:'Home Wi-Fi',camera:false}],active:[],vpn:{state:'connected'},remotes:['gdrive']});
+const ctx=vm.createContext({document:doc,console,Intl,Date,performance,setInterval:()=>0,confirm:()=>true,fetch:async(path,req)=>{const body=JSON.parse(req.body);const ok=data=>({ok:true,json:async()=>data});if(path==='system-status'||path==='workflow-status')return ok(status());if(path==='configure'){settingsCalls++;settings={...settings,...body.preferences};return ok(settings)}if(path==='restore'){restoreCalls++;return ok({message:'Restored',settings})}if(path==='connect'){connectCalls.push(body);return ok({address:'10.0.0.1',folder:'/mock',photos:fixtures.map(x=>({...x}))})}if(path==='save'){savedCalls.push(body);return ok({bytes:1000,saved:'file.jpg'})}throw Error(path)}});
+vm.runInContext(js,ctx);
+function run(code){return vm.runInContext(code,ctx)}
+for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?'':run('dayAgo('+delta+')');fixtures.push({id:i,name:'DSC000'+(i+1)+'.jpg',day,date:day?day+'T'+(i===0?'15':'12')+':00:00':'',size:1000+i,quality:'6000x4000',import_status:i===4?'match':'new'})}
+(async()=>{
+ await new Promise(r=>setImmediate(r));
+ await elements.connect.onclick();
+ assert(connectCalls[0].preferences.manage_vpn);assert.equal(connectCalls[0].preferences.remote,'gdrive');
+ assert.equal(run('filtered.length'),7);
+ for(const [r,n] of [['today',2],['yesterday',1],['week',4],['month',5],['latest',2],['unknown',1],['all',7]]){options.find(x=>x.dataset.range===r).onclick();assert.equal(run('filtered.length'),n,r)}
+ options.find(x=>x.dataset.range==='custom').onclick();elements.fromDate.value=run('dayAgo(4)');elements.toDate.value=run('dayAgo(1)');elements.toDate.onchange();assert.equal(run('filtered.length'),2);
+ options.find(x=>x.dataset.range==='all').onclick();elements.group.checked=false;elements.sort.value='oldest';elements.sort.onchange();assert.equal(run('filtered[0].id'),5);
+ elements.sort.value='name';elements.sort.onchange();assert.equal(run('filtered[0].id'),0);
+ elements.search.value='0003';elements.search.oninput();assert.equal(run('filtered.length'),1);elements.search.value='';elements.search.oninput();
+ elements.savedFilter.value='match';elements.savedFilter.onchange();assert.equal(run('filtered[0].id'),4);elements.savedFilter.value='all';elements.savedFilter.onchange();
+ run('pick(0,true);pick(3,true,true)');assert.equal(run('picked.size'),4);elements.clear.onclick();assert.equal(run('picked.size'),0);
+ run('openPreview(filtered[0]);movePreview(1)');assert.equal(run('previewId'),1);elements.toggle.onclick();assert.equal(run('picked.size'),1);elements.original.onclick();assert(elements.preview.src.includes('/full?v='));
+ elements.clear.onclick();options.find(x=>x.dataset.range==='today').onclick();elements.all.onclick();assert.equal(run('picked.size'),2);
+ elements.dateFolders.checked=true;await elements.download.onclick();assert.equal(savedCalls.length,2);assert(savedCalls.every(x=>x.date_folders===true&&x.queue_upload===true));assert.equal(restoreCalls,1);assert(settingsCalls>0);assert.equal(run('picked.size'),0);assert.equal(run("photos.filter(x=>x.import_status==='saved').length"),2);
+ elements.savedFilter.value='saved';elements.savedFilter.onchange();assert.equal(run('filtered.length'),2);elements.reset.onclick();assert.equal(run('filtered.length'),7);
+ console.log('PASS: JS date presets & custom ranges, grouping, sort, search, saved filters, shift selections, previews, full preview, download flow, reset.');
+})().catch(e=>{console.error(e);process.exitCode=1});
