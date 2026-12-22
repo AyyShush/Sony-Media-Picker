@@ -1,0 +1,1672 @@
+#!/usr/bin/env python3
+"""Local Sony Wi-Fi photo picker. Python 3 standard library only.
+
+Uses Sony's UPnP ContentDirectory service (Send to Smartphone / Select on
+Smartphone). Protocol references:
+https://github.com/schorschii/ImagingEdge4Linux
+https://github.com/max-mapper/sony-a7
+No firmware changes; only reads photo listings and image resources.
+"""
+import argparse
+from contextlib import contextmanager
+import shutil
+import os
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+import queue
+import signal
+import sqlite3
+import sys
+import time
+from collections import OrderedDict
+from datetime import date
+import hashlib
+import ipaddress
+import json
+import re
+import secrets
+import subprocess
+import tempfile
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+SERVICE = "urn:schemas-upnp-org:service:ContentDirectory:1"
+SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
+DEFAULT_OUT = Path.home() / "Pictures" / "Sony-A6000"
+MAX_XML = 32 * 1024 * 1024
+ET.register_namespace("s", SOAP)
+ET.register_namespace("u", SERVICE)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+def localname(tag):
+    return tag.rsplit("}", 1)[-1]
+
+def field(node, name, default=""):
+    return next((e.text or default for e in node.iter() if localname(e.tag) == name), default)
+
+def int_or(value, default=0):
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return default
+
+def camera_addresses():
+    """Probe only the active DIRECT Wi-Fi gateway and standard Sony addresses."""
+    guesses = []
+    try:
+        result = subprocess.run(
+            ["nmcli", "-t", "-f", "DEVICE,TYPE,CONNECTION", "device", "status"],
+            capture_output=True, text=True, timeout=3, check=True
+        ).stdout
+        for line in result.splitlines():
+            parts = line.split(":", 2)
+            if len(parts) != 3 or parts[1] != "wifi" or "DIRECT-" not in parts[2].upper():
+                continue
+            dev = parts[0]
+            routes = json.loads(subprocess.check_output(
+                ["ip", "-j", "-4", "route", "show", "dev", dev], text=True, timeout=3))
+            for route in routes:
+                if route.get("gateway"):
+                    guesses.append(route["gateway"])
+                if "/" in route.get("dst", ""):
+                    net = ipaddress.ip_network(route["dst"], strict=False)
+                    if 24 <= net.prefixlen <= 30:
+                        guesses.append(str(net.network_address + 1))
+            interfaces = json.loads(subprocess.check_output(
+                ["ip", "-j", "-4", "addr", "show", "dev", dev], text=True, timeout=3))
+            for info in interfaces:
+                for address in info.get("addr_info", []):
+                    if address.get("family") == "inet":
+                        net = ipaddress.ip_interface(
+                            address["local"] + "/" + str(address["prefixlen"])).network
+                        if 24 <= net.prefixlen <= 30:
+                            guesses.append(str(net.network_address + 1))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    guesses.extend(["192.168.122.1", "10.0.0.1"])
+    return list(dict.fromkeys(guesses))
+
+def private_address(value):
+    addr = ipaddress.IPv4Address(value)
+    if not any(addr in ipaddress.ip_network(s) for s in
+               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")):
+        raise ValueError("Enter the private IPv4 address of the camera.")
+    return str(addr)
+
+class Camera:
+    def __init__(self, address, port=64321):
+        self.address = address
+        self.base = f"http://{address}:{port}"
+        self.port = port
+        self.lock = threading.Lock()
+        self.photos = []
+        self.thumbnail_cache = OrderedDict()
+        self.thumbnail_bytes = 0
+
+    def request(self, url, data=None, headers=None, timeout=12):
+        # Only the camera IP may be fetched; no redirects or environment proxy.
+        url = urllib.parse.urljoin(self.base + "/", url)
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != "http" or parsed.hostname != self.address or parsed.username:
+            raise ValueError("Camera provided an unexpected resource address.")
+        return OPENER.open(urllib.request.Request(url, data=data, headers=headers or {}), timeout=timeout)
+
+    def browse_page(self, object_id, index=0, timeout=12):
+        # Use explicit SOAP prefixes and non-self-closing empty elements for
+        # compatibility with older Sony UPnP servers.
+        data = (
+            '<?xml version="1.0"?>'
+            f'<s:Envelope xmlns:s="{SOAP}" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+            f'<s:Body><u:Browse xmlns:u="{SERVICE}">'
+            f'<ObjectID>{escape(object_id)}</ObjectID>'
+            '<BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>*</Filter>'
+            f'<StartingIndex>{index}</StartingIndex><RequestedCount>9999</RequestedCount>'
+            '<SortCriteria></SortCriteria></u:Browse></s:Body></s:Envelope>'
+        ).encode("utf-8")
+        headers = {"SOAPACTION": f'"{SERVICE}#Browse"', "Content-Type": 'text/xml; charset="utf-8"',
+                   "User-Agent": "UPnP/1.0", "Connection": "close"}
+        try:
+            with self.request("/upnp/control/ContentDirectory", data, headers, timeout) as response:
+                xml = response.read(MAX_XML + 1)
+        except urllib.error.HTTPError as exc:
+            fault = exc.read(16384).decode("utf-8", "replace")
+            try:
+                root = ET.fromstring(fault)
+                detail = " ".join(filter(None, [field(root, "errorCode"), field(root, "errorDescription"), field(root, "faultstring")]))
+            except ET.ParseError:
+                detail = " ".join(fault.split())[:500]
+            raise RuntimeError(f"Browse {object_id!r}: HTTP {exc.code}; {detail or 'No SOAP fault details returned'}") from exc
+        if len(xml) > MAX_XML:
+            raise ValueError("Camera listing is too large.")
+        outer = ET.fromstring(xml)
+        result = field(outer, "Result")
+        if not result:
+            raise ValueError("The camera did not return a photo listing.")
+        inner = ET.fromstring(result)
+        return list(inner), int_or(field(outer, "NumberReturned"), len(inner)), int_or(field(outer, "TotalMatches"), len(inner))
+
+    def catalogue(self):
+        # PhotoRoot exposes the card in Select on Smartphone mode.
+        # PushRoot only exposes camera-selected images, so do not silently
+        # switch to it when the user requests laptop-side selection.
+        root_id = "PhotoRoot"
+        try:
+            first = self.browse_page(root_id, timeout=5)
+        except RuntimeError as original:
+            # An HTTP response proves something is listening; discover its
+            # actual mode and expose the original SOAP fault to the user.
+            descriptions = []
+            for path in ("/DmsDesc.xml", "/DmsDescPush.xml"):
+                try:
+                    with self.request(path, timeout=3) as response:
+                        desc = ET.fromstring(response.read(1024*1024))
+                    name = field(desc, "friendlyName", "unknown device")
+                    advertised = field(desc, "photoRoot")
+                    descriptions.append(f"{path}: {name}, photoRoot={advertised or 'not advertised'}")
+                    if path == "/DmsDesc.xml" and advertised and advertised != root_id:
+                        root_id = advertised
+                        first = self.browse_page(root_id, timeout=5)
+                        break
+                except Exception as exc:
+                    descriptions.append(f"{path}: {exc}")
+            else:
+                if any("DmsDesc.xml:" in x and "photoRoot=" in x for x in descriptions):
+                    try:
+                        root_id = "0"
+                        first = self.browse_page(root_id, timeout=5)
+                    except Exception as fallback:
+                        raise RuntimeError(f"{original}; fallback: {fallback}; " + "; ".join(descriptions)) from original
+                else:
+                    raise RuntimeError(f"{original}; " + "; ".join(descriptions)) from original
+        pending = [(root_id, first)]
+        visited = set()
+        found = {}
+        while pending:
+            object_id, prefetched = pending.pop()
+            if object_id in visited:
+                continue
+            visited.add(object_id)
+            index = 0
+            for _ in range(1000):
+                children, returned, total = prefetched if prefetched is not None else self.browse_page(object_id, index)
+                prefetched = None
+                for item in children:
+                    kind = localname(item.tag)
+                    if kind == "container" and item.get("id"):
+                        pending.append((item.get("id"), None))
+                    elif kind == "item":
+                        photo = self.parse_photo(item)
+                        if photo:
+                            found.setdefault(photo["full"], photo)
+                if returned <= 0 or index + returned >= total:
+                    break
+                index += returned
+            else:
+                raise RuntimeError("Too many listing pages.")
+        self.photos = sorted(found.values(), key=lambda p: (p["date"], p["name"]), reverse=True)
+        return self.photos
+
+    def parse_photo(self, item):
+        resources = []
+        for r in item:
+            if localname(r.tag) != "res" or not r.text:
+                continue
+            proto = r.get("protocolInfo", "").upper()
+            url = urllib.parse.urljoin(self.base + "/", r.text.strip())
+            parts = urllib.parse.urlsplit(url)
+            if parts.scheme != "http" or parts.hostname != self.address or parts.username:
+                continue
+            if proto and "IMAGE/" not in proto and "JPEG" not in proto:
+                continue
+            if not proto and not parts.path.lower().endswith((".jpg", ".jpeg")):
+                continue
+            resolution = re.findall(r"\d+", r.get("resolution", ""))
+            pixels = int(resolution[0])*int(resolution[1]) if len(resolution) == 2 else 0
+            rank = 4 if int_or(r.get("size")) > 0 else (3 if "_LRG" in proto else 2 if "_SM" in proto else 1 if "_TN" in proto else 0)
+            resources.append({"url": url, "proto": proto, "size": int_or(r.get("size")), "pixels": pixels, "rank": rank, "resolution": r.get("resolution", "")})
+        if not resources:
+            return None
+        full = max(resources, key=lambda x: (x["rank"], x["size"], x["pixels"]))
+        thumb = next((r for r in resources if "_TN" in r["proto"]), None)
+        thumb = thumb or next((r for r in resources if "_SM" in r["proto"]), None) or min(resources, key=lambda x: (x["rank"], x["pixels"], x["size"]))
+        preview = next((r for r in resources if "_LRG" in r["proto"]), None) or next((r for r in resources if "_SM" in r["proto"]), None) or full
+        name = field(item, "title", "Photo.jpg")
+        name = Path(name.replace("\\", "/")).name
+        name = re.sub(r"[\x00-\x1f]", "_", name)
+        name = (Path(name).stem or "Photo") + ".jpg"
+        return {"name": name, "date": field(item, "date"), "full": full["url"],
+                "thumb": thumb["url"], "preview": preview["url"],
+                "quality": full["resolution"] or ("Original JPEG" if full["size"] else "JPEG"),
+                "size": full["size"]}
+
+    def download(self, photo, output):
+        output.mkdir(parents=True, exist_ok=True)
+        temp = None
+        try:
+            with self.lock:
+                with self.request(photo["full"], timeout=35) as response, tempfile.NamedTemporaryFile(dir=output, prefix=".sony-", delete=False) as target:
+                    temp = Path(target.name)
+                    expected = int_or(response.headers.get("Content-Length"))
+                    received = 0
+                    chunk = response.read(65536)
+                    if not chunk.startswith(b"\xff\xd8"):
+                        raise ValueError("Camera did not provide a JPEG.")
+                    while chunk:
+                        target.write(chunk)
+                        received += len(chunk)
+                        chunk = response.read(65536)
+                    if expected and received != expected:
+                        raise IOError("Incomplete download.")
+            base = Path(photo["name"])
+            for i in range(10000):
+                path = output / (base.name if i == 0 else f"{base.stem}-{i}{base.suffix}")
+                try:
+                    if os.name=="nt":
+                        os.rename(temp,path)  # Windows rename refuses to replace an existing file.
+                    else:
+                        os.link(temp,path)
+                    return path.name
+                except FileExistsError:
+                    continue
+            raise IOError("Too many duplicate filenames.")
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sony Photo Picker</title>
+<style>
+:root{color-scheme:dark;--bg:#101216;--surface:#191d23;--line:#303640;--soft:#9da7b4;--text:#edf1f5;--accent:#edc58c;--accent-ink:#241809;--tile:200px;font:14px system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
+*{box-sizing:border-box}body{margin:0;min-width:310px}button,input,select{font:inherit;color:inherit}button,input:not([type=checkbox]):not([type=range]),select{border:1px solid var(--line);background:#232830;border-radius:8px;padding:9px 12px}button{cursor:pointer;font-weight:550}button:hover:not(:disabled){border-color:#7c8795;background:#303743}button:focus-visible,input:focus-visible,select:focus-visible,.photo:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:750}button.primary:hover:not(:disabled){background:#f9d9ab;border-color:#f9d9ab}button:disabled{opacity:.43;cursor:default}button.quiet{background:transparent}input[type=checkbox],input[type=range]{accent-color:var(--accent)}[hidden]{display:none!important}
+.top{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:18px 25px;border-bottom:1px solid var(--line);background:#14171c;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:13px}.mark{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:#2c2a25;color:var(--accent);font-size:22px}.brand h1{font-size:20px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.3px}.brand p{color:var(--soft);font-size:12px;margin:5px 0 0}.connection{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.connection input{width:175px}.connection .live{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--soft);padding-right:4px}.dot{width:8px;height:8px;border-radius:100%;background:#68717e}.dot.connected{background:#6aca9d;box-shadow:0 0 0 3px #6aca9d22}.dot.working{background:#edc58c}
+.layout{display:grid;grid-template-columns:245px minmax(0,1fr);min-height:calc(100vh - 80px)}aside{border-right:1px solid var(--line);background:#16191e;padding:20px 16px 110px;min-width:0}.side-inner{position:sticky;top:18px}.fieldlabel{display:block;font-size:12px;font-weight:700;color:#c0c8d2;margin:0 0 8px}.block{margin-bottom:22px}.date-options{display:grid;gap:4px}.date-option{border-color:transparent;background:transparent;text-align:left;display:flex;justify-content:space-between;gap:7px;padding:8px 10px;color:#d4dae2;font-size:13px}.date-option.active{background:#332b21;border-color:#5d4933;color:#f7d6a9}.date-option .n{font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}.date-option.active .n{color:var(--accent)}.range{display:grid;gap:8px;margin-top:10px}.range label{font-size:11px;color:var(--soft)}.range input{display:block;width:100%;margin-top:4px;min-width:0}aside select{width:100%}.recent{display:grid;gap:5px;max-height:240px;overflow:auto}.recent button{padding:7px 9px;font-size:12px;display:flex;justify-content:space-between;text-align:left;color:var(--soft);background:transparent;border-color:transparent}.recent button.active{color:var(--accent);background:#332b21;border-color:#5d4933}.hint{font-size:12px;color:var(--soft);line-height:1.6;margin:0}.checkline{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.4}.checkline input{margin:3px 0 0}.rule{height:1px;background:var(--line);margin:18px 0}
+main{min-width:0;padding:22px 25px 132px;max-width:1900px;width:100%;margin:auto;align-self:start}.summary{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:17px}.summary h2{font-size:27px;letter-spacing:-.8px;margin:0 0 5px}.subtle{color:var(--soft);font-size:13px;margin:0;line-height:1.45}.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:13px}.spacer{flex:1}.search{min-width:150px;width:210px;max-width:100%}.sort{max-width:170px}.sizecontrol{display:flex;align-items:center;gap:7px;color:var(--soft);font-size:12px}.sizecontrol input{width:94px}.toolrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0 15px;border-bottom:1px solid var(--line);margin-bottom:9px}.toolrow button{font-size:12px;padding:7px 10px}.toolrow label{margin-left:3px}.toolrow #shown{color:var(--soft);font-size:12px}
+.notice{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #363d48;border-radius:10px;background:#1a2028;padding:12px 14px;color:#c4cdd8;font-size:13px;line-height:1.5;margin:0 0 14px}.notice.error{border-color:#663f3b;color:#ffc4bd;background:#2b1c1e}.notice.success{border-color:#315646;color:#a9e6c8;background:#172721}.section{margin-top:22px}.sectionhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px}.sectionhead h3{font-size:15px;margin:0;font-weight:700}.sectionhead .sectioncount{font-size:12px;color:var(--soft);font-weight:400;margin-left:9px}.sectionhead button{font-size:12px;padding:6px 9px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(var(--tile),100%),1fr));gap:12px}.tile{min-width:0;border:1px solid #303640;border-radius:10px;background:#1b1f25;overflow:hidden;position:relative;transition:border-color .1s;box-shadow:0 2px 8px #0002}.tile.selected{border:1px solid var(--accent);box-shadow:0 0 0 1px var(--accent)}.tile.saved{border-color:#365447}.tile.selected.saved{border-color:var(--accent)}.photo-button{border:0;border-radius:0!important;background:#0b0d10!important;padding:0!important;width:100%;display:block;cursor:zoom-in;position:relative}.photo{display:block;width:100%;aspect-ratio:3/2;object-fit:contain;background:#0b0d10}.choose{position:absolute;top:9px;left:9px;width:21px;height:21px;margin:0;cursor:pointer;filter:drop-shadow(0 1px 4px #000b);z-index:1}.photo-badge{position:absolute;top:9px;right:8px;padding:4px 7px;border-radius:6px;background:#122b20e8;color:#a4eac6;font-size:10px;font-weight:700;pointer-events:none}.photo-badge.match{background:#352a16e8;color:#f5d59d}.info{padding:9px 10px;display:flex;gap:4px;flex-direction:column;min-width:0}.name{color:#eef1f5;font-size:12px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta{color:var(--soft);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.empty{min-height:280px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;border:1px dashed #373d45;border-radius:12px;margin-top:20px;gap:7px}.empty h3{margin:0;font-size:17px}.empty p{color:var(--soft);max-width:440px;margin:0;line-height:1.6}.empty .emptyicon{font-size:28px;color:var(--accent);margin-bottom:9px}.more{margin:24px auto;display:block}
+.bottom{position:fixed;bottom:0;right:0;left:245px;background:#181b20f7;border-top:1px solid var(--line);padding:13px 24px;z-index:4;box-shadow:0 -5px 20px #0004;backdrop-filter:blur(12px)}.bottom-main{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}.totals{min-width:0;flex:1}.totals strong{font-size:16px;display:block}.destination{font-size:12px;color:var(--soft);overflow-wrap:anywhere;margin-top:4px}.download-controls{display:flex;align-items:center;gap:8px}.progressline{display:flex;align-items:center;gap:10px;padding-bottom:10px;font-size:12px;color:#cfdae5}.progressline progress{width:100%;height:8px;accent-color:var(--accent)}.progressline span{flex-shrink:0;font-variant-numeric:tabular-nums}
+dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #414956;border-radius:14px;padding:16px;background:#16191e;color:var(--text);overflow:auto}dialog::backdrop{background:#050609e8}.previewbar{display:flex;gap:9px;align-items:center;margin:0 0 12px;flex-wrap:wrap}.preview-title{flex:1;min-width:140px}.preview-title b{display:block;overflow-wrap:anywhere}.preview-title span{font-size:12px;color:var(--soft)}.preview-stage{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;align-items:center;gap:7px;background:#090b0d;border-radius:9px;min-height:150px;padding:5px}.preview-stage button{font-size:22px;padding:6px}.preview-stage img{max-width:100%;max-height:69vh;min-height:50px;object-fit:contain;display:block;margin:auto}.preview-meta{margin:11px 0 0;font-size:12px;color:var(--soft);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.preview-meta span{overflow-wrap:anywhere}
+@media(max-width:850px){.layout{grid-template-columns:195px minmax(0,1fr)}aside{padding:16px 10px}.bottom{left:195px}main{padding:18px 16px 145px}.top{padding:15px 16px}.sort{max-width:145px}.sizecontrol input{width:70px}}
+@media(max-width:620px){.layout{display:block}aside{border:0;border-bottom:1px solid var(--line);padding:13px 14px}.side-inner{position:static;display:grid;grid-template-columns:1fr 1fr;gap:12px}.block{margin:0}.dates{grid-column:1/-1}.date-options{display:flex;overflow:auto;white-space:nowrap}.date-option{flex-shrink:0}.range{grid-template-columns:1fr 1fr}.recent-block{display:none}.side-inner>.rule{display:none}.side-inner>.hint{grid-column:1/-1}.bottom{left:0;padding:11px 14px}.bottom-main{gap:8px}.totals strong{font-size:14px}.download-controls button{padding:10px}.top{gap:13px}.connection{width:100%}.connection input{flex:1;min-width:110px}.connection .live{order:3}.grid{--tile:145px;gap:9px}.sizecontrol{display:none}.preview-stage{grid-template-columns:30px minmax(0,1fr) 30px}.preview-stage button{padding:4px}.previewbar button{font-size:12px}}
+
+.workflow{border:1px solid var(--line);background:var(--surface);border-radius:12px;margin:0 0 18px}.workflow>summary{cursor:pointer;padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;font-weight:700;list-style:none}.workflow>summary::-webkit-details-marker{display:none}.workflow>summary:before{content:"▸";color:var(--accent)}.workflow[open]>summary:before{content:"▾"}.workflow>summary>span:first-of-type{flex:1}.workflow-pill{font-size:11px;color:var(--accent);background:#332b21;padding:5px 9px;border-radius:6px}.workflow-body{padding:0 14px 14px}.workflow-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}.workflow-card{border:1px solid var(--line);padding:13px;border-radius:9px;min-width:0;display:flex;flex-direction:column;gap:8px}.workflow-card h3,.queue-heading h3{font-size:14px;margin:0}.workflow-label{font-size:12px;font-weight:650;color:#c2ccd7;margin-top:4px}.workflow-card input:not([type=checkbox]),.workflow-card select{width:100%;min-width:0}.workflow-actions,.queue-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}.workflow-actions button,.queue-heading button{font-size:12px}.workflow-queue{border-top:1px solid var(--line);margin-top:14px}.queue-counts{font-size:13px;color:#cbd4de;font-weight:650;margin:10px 0}.job-list{max-height:220px;overflow:auto;display:grid;gap:5px}.job-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 10px;background:#22272e;border-radius:7px}.job-row>div{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}.job-row b{font-size:12px}.job-row small{font-size:11px;color:var(--soft)}.job-row .job-error{color:#ffb8b1}.job-status{font-size:11px;text-transform:capitalize;padding:4px 7px;border-radius:5px;flex-shrink:0;background:#323943}.job-status.uploaded{color:#a4eac6;background:#163528}.job-status.failed{color:#ffb8b1;background:#432728}.job-status.uploading{color:var(--accent);background:#3a3022}@media(max-width:800px){.workflow-grid{grid-template-columns:1fr}}
+[hidden]{display:none!important}.connection{flex-wrap:wrap}.connection select{max-width:100%}#airPanel .range{margin:8px 0}#airPanel input:not([type=checkbox]){width:100%;min-width:0}
+
+.upload-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:13px 0}.upload-metrics>div{border:1px solid var(--line);border-radius:10px;padding:12px;background:#191e26;display:grid;gap:4px}.upload-metrics span,.upload-metrics small{font-size:12px;color:var(--soft)}.upload-metrics b{font-size:25px;font-variant-numeric:tabular-nums}.upload-metrics>div:nth-child(3) b{color:#83d7ac}.upload-metrics>div:nth-child(4) b{color:#f1a79e}.upload-transfer{background:#191e26;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}.upload-transfer progress{width:100%;height:10px;margin:10px 0;accent-color:#7aa9ff}.upload-filters{flex-wrap:wrap;margin-bottom:9px}.upload-filters input{min-width:120px;flex:1}.job-controls{display:flex;flex-wrap:wrap;align-items:center;gap:5px;justify-content:flex-end}.job-controls button{font-size:11px;padding:5px 7px}.local-dialog-inner{padding:20px;display:grid;gap:13px;width:min(780px,85vw);max-height:85vh;overflow:auto}.local-dialog-inner h3{margin:0}.local-list{max-height:45vh;overflow:auto;border:1px solid var(--line);border-radius:9px}.local-row{display:flex;gap:12px;padding:10px;align-items:center;border-bottom:1px solid var(--line)}.local-row span{flex:1;overflow-wrap:anywhere}.local-row small{white-space:nowrap;color:var(--soft)}#localDialog{width:auto;height:auto;max-width:94vw}#localDialog::backdrop{background:#0009}@media(max-width:660px){.upload-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-heading{flex-wrap:wrap}.local-dialog-inner{padding:12px;width:86vw}}
+</style></head>
+<body>
+<header class="top"><div class="brand"><div class="mark" aria-hidden="true">&#9673;</div><div><h1>Sony Media Picker</h1><p>Wireless originals, JPEGs &amp; cloud backup</p></div></div><div class="connection"><select id="transferMode" aria-label="Transfer mode"><option value="smartphone">Sony DIRECT (JPEG)</option><option value="airmtp">AirMTP (originals)</option><option value="inbox">Local AirMTP inbox</option></select><div class="live"><span id="dot" class="dot"></span><span id="connectionState">Not connected</span></div><input id="address" placeholder="Camera IP (auto)" aria-label="Camera IP"><button class="primary" id="connect">Connect camera</button></div></header>
+<div class="layout">
+<aside><div class="side-inner">
+<div class="block dates"><span class="fieldlabel">Capture date</span><div class="date-options" id="dateOptions">
+<button class="date-option active" data-range="all">All media <span class="n"></span></button>
+<button class="date-option" data-range="latest">Latest shot date <span class="n"></span></button>
+<button class="date-option" data-range="today">Today <span class="n"></span></button>
+<button class="date-option" data-range="yesterday">Yesterday <span class="n"></span></button>
+<button class="date-option" data-range="week">Last 7 days <span class="n"></span></button>
+<button class="date-option" data-range="month">Last 30 days <span class="n"></span></button>
+<button class="date-option" data-range="custom">Custom range <span class="n"></span></button>
+<button class="date-option" data-range="unknown">Unknown date <span class="n"></span></button></div>
+<div class="range" id="customRange" hidden><label>From<input type="date" id="fromDate"></label><label>To<input type="date" id="toDate"></label></div></div>
+<div class="block"><label class="fieldlabel" for="mediaFilter">File type</label><select id="mediaFilter"><option value="all">All media</option><option value="jpeg">JPEG</option><option value="raw">RAW</option><option value="video">Video</option><option value="other">Other images</option></select></div><div class="block"><label class="fieldlabel" for="savedFilter">Import status</label><select id="savedFilter"><option value="all">All photos</option><option value="new">New / unmatched</option><option value="saved">Saved by picker</option><option value="match">Possible existing match</option><option value="selected">Selected only</option></select></div>
+<div class="block recent-block"><span class="fieldlabel">Recent dates on card</span><div class="recent" id="recentDates"><span class="hint">Connect to view dates.</span></div></div>
+<div class="rule"></div>
+<div class="block"><span class="fieldlabel">Save options</span><label class="checkline"><input type="checkbox" id="dateFolders"> Organise into date folders (YYYY-MM-DD)</label><p class="hint" style="margin:9px 0 0">Existing files are never overwritten.</p></div>
+<p class="hint">Dates come from the camera. Images without a reported date remain in Unknown date.</p>
+</div></aside>
+<main>
+<div class="summary"><div><h2 id="heading">Camera library</h2><p class="subtle" id="count">Connect your camera to browse your photos.</p></div><button id="reset" class="quiet">Reset filters</button></div>
+<div id="status" class="notice" role="status">On the A6000, choose Send to Smartphone → Select on Smartphone and connect to its DIRECT Wi-Fi. Then click Connect camera.</div>
+<section id="airPanel" class="workflow-card" hidden style="margin-bottom:14px">
+<h3>AirMTP original import</h3><p class="hint">Use Send to Computer on the camera, with camera and laptop on the same normal Wi-Fi. Sony may require a one-time USB registration. Import a date/type batch first, then select individual files from the local inbox to save or upload.</p>
+<div class="workflow-grid"><div><label class="workflow-label" for="airPath">AirMTP script (optional)</label><input id="airPath" placeholder="~/airmtp/airmtp.py"><label class="workflow-label" for="airIP">Camera IP (auto discovery)</label><input id="airIP" placeholder="auto" value="auto"></div>
+<div><label class="workflow-label">Capture dates (optional)</label><div class="range"><label>From<input id="airStart" type="date"></label><label>To<input id="airEnd" type="date"></label></div>
+<label class="checkline"><input id="airJpeg" type="checkbox" checked> JPEG photos</label><label class="checkline"><input id="airRaw" type="checkbox" checked> RAW photos</label><label class="checkline"><input id="airVideo" type="checkbox" checked> Videos (MP4, MTS, MOV)</label><label class="checkline"><input id="airOther" type="checkbox" checked> Other supported images</label></div></div>
+<p class="hint">Without dates this imports all checked types into a private local inbox. Large videos need time and disk space. No unselected inbox file is uploaded. Use Local AirMTP inbox to reopen earlier batches offline.</p></section>
+<details id="workflowPanel" class="workflow" open>
+<summary><span>Network and cloud backup</span><span id="workflowBadge" class="workflow-pill">Checking setup…</span></summary>
+<div class="workflow-body">
+<div class="workflow-grid">
+<section class="workflow-card"><h3>Connection</h3><p id="systemLine" class="hint">Checking saved connections and NordVPN…</p><p id="manualHint" class="hint" hidden>Use your operating system to join camera Wi-Fi and pause VPN if needed. After import, reconnect normal Wi-Fi and VPN, then confirm restoration here.</p>
+<label class="checkline"><input id="manageWifi" type="checkbox" checked> Switch Wi-Fi automatically</label>
+<label class="checkline"><input id="manageVpn" type="checkbox" checked> Temporarily disconnect NordVPN if connected</label>
+<label class="checkline"><input id="restoreAfter" type="checkbox" checked> Restore internet and VPN after download</label>
+<label class="workflow-label" for="cameraProfile">Camera Wi-Fi profile</label><select id="cameraProfile"><option value="">Auto-detect saved Sony DIRECT profile</option></select>
+<label class="workflow-label" for="internetProfile">Internet profile to restore</label><select id="internetProfile"><option value="">Remember current Wi-Fi automatically</option></select>
+<p class="hint">Join the camera Wi-Fi manually once so Debian saves the password. Select your normal Wi-Fi if you're already on the camera network.</p>
+</section>
+<section class="workflow-card"><h3>Cloud destination</h3><p id="rcloneHint" class="hint">Configure an rclone remote once on your laptop.</p>
+<div class="workflow-card" style="margin:10px 0"><h3>Quick Google Drive setup</h3><p class="hint">Uses rclone's built-in Google browser sign-in with access limited to files created by rclone. No client ID or secret needed.</p>
+<label class="workflow-label" for="driveName">New remote name</label><input id="driveName" value="SonyDrive" placeholder="SonyDrive">
+<div class="workflow-actions"><button id="connectDrive" class="primary">Connect Google Drive</button><button id="testRemote">Test selected remote</button></div><p id="driveSetupStatus" class="hint" role="status"></p><p id="installHelp" class="hint"></p></div><label class="workflow-label" for="remoteProfile">Authorised rclone remote</label><select id="remoteProfile"><option value="">Choose a remote</option></select>
+<label class="workflow-label" for="remoteFolder">Cloud folder</label><input id="remoteFolder" value="Sony-A6000" placeholder="Sony-A6000">
+<label class="checkline"><input id="queueUploads" type="checkbox"> Queue selected saved files for backup</label>
+<label class="checkline"><input id="autoUpload" type="checkbox"> Automatically upload queue when internet is restored</label>
+<p class="hint">Only selected imports are queued. Existing cloud files are not overwritten or deleted. Originals stay on this laptop.</p>
+</section>
+</div>
+<div class="workflow-actions"><button id="savePrefs">Save settings</button><button id="refreshSystem" class="quiet">Refresh setup</button><button id="restoreInternet" class="primary">Restore internet</button></div>
+<div id="workMessage" class="hint" role="status"></div>
+<div class="workflow-queue" id="uploadCenter">
+<div class="queue-heading"><div><h3>Upload center</h3><p class="hint" id="queueDestination">Choose a cloud destination above.</p></div><div class="spacer"></div><button id="chooseLocal">Add local files</button><button id="retryUploads" class="primary">Start / retry uploads</button></div>
+<div class="upload-metrics">
+<div><span>Waiting</span><b id="pendingCount">0</b><small id="pendingBytes">0 B</small></div>
+<div><span>Uploading</span><b id="uploadingCount">0</b><small id="uploadingBytes">0 B</small></div>
+<div><span>Verified</span><b id="uploadedCount">0</b><small id="uploadedBytes">0 B</small></div>
+<div><span>Failed</span><b id="failedCount">0</b><small id="failedBytes">0 B</small></div>
+</div>
+<div class="upload-transfer"><div class="queue-heading"><b id="queueState">Ready</b><span class="spacer"></span><button id="pauseUploads">Pause after current</button></div><progress id="uploadBar" max="100" value="0"></progress><div id="queueProgress" class="hint" role="status"></div><div id="queueCounts" class="hint"></div></div>
+<div class="queue-heading upload-filters"><input id="jobSearch" type="search" placeholder="Search queue" aria-label="Search uploads"><select id="jobFilter" aria-label="Upload status"><option value="all">All statuses</option><option value="pending">Waiting</option><option value="uploading">Uploading</option><option value="uploaded">Verified</option><option value="failed">Failed</option></select><span class="spacer"></span><button id="queueExisting" class="quiet">Add all saved media</button></div>
+<div id="jobList" class="job-list"></div><div class="queue-heading"><button id="jobPrev">Previous</button><small id="jobPage" class="hint"></small><button id="jobNext">Next</button></div>
+</div>
+</div></details>
+
+<div class="toolbar">
+<input id="search" class="search" type="search" placeholder="Search filenames" aria-label="Search filenames">
+<select id="sort" class="sort" aria-label="Sort photos"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Filename A–Z</option><option value="namedesc">Filename Z–A</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option><option value="selected">Selected first</option></select>
+<div class="spacer"></div><label class="sizecontrol" title="Thumbnail size">Grid size <input type="range" id="tileSize" min="130" max="340" step="10" value="200" aria-label="Thumbnail size"></label></div>
+<div class="toolrow"><button id="all">Select filtered</button><button id="unselect">Deselect filtered</button><button id="invert">Invert filtered</button><button id="clear">Clear all</button><label class="checkline"><input type="checkbox" id="group" checked> Group by date</label><div class="spacer"></div><span id="shown"></span></div>
+<div id="gallery"></div>
+<div id="empty" class="empty"><div class="emptyicon" aria-hidden="true">&#9673;</div><h3 id="emptyTitle">Your photos will appear here</h3><p id="emptyText">Browse thumbnails and preview images before choosing what to save.</p></div>
+<button id="more" class="more" hidden>Show more photos</button>
+</main></div>
+<footer class="bottom"><div id="progressWrap" class="progressline" hidden><progress id="progress" value="0" max="1"></progress><span id="progressText"></span></div><div class="bottom-main"><div class="totals"><strong id="selected">0 photos selected</strong><div class="destination" id="folder">Destination: ~/Pictures/Sony-A6000</div></div><div class="download-controls"><button id="cancel" hidden>Stop after current</button><button class="primary" id="download" disabled>Download selected</button></div></div></footer>
+<dialog id="modal"><div class="previewbar"><div class="preview-title"><b id="previewTitle"></b><span id="previewPosition"></span></div><button id="original">Full-res preview</button><button id="toggle">Select</button><button id="close">Close</button></div><div class="preview-stage"><button id="prev" aria-label="Previous photo">‹</button><img id="preview" alt="Photo preview"><button id="next" aria-label="Next photo">›</button></div><div class="preview-meta"><span id="previewMeta"></span><span>← / → to browse · Space to select · Esc to close</span></div></dialog>
+<dialog id="localDialog"><div class="local-dialog-inner"><div class="queue-heading"><div><h3>Add saved media</h3><p class="hint">Only files already saved in the import folder. AirMTP inbox files are excluded.</p></div><button id="localClose">Close</button></div><input id="localSearch" type="search" placeholder="Search local files"><div class="queue-heading"><button id="localAll">Select this page</button><button id="localClear">Clear selection</button><span id="localTotal" class="hint"></span></div><div class="local-list" id="localList"></div><div class="queue-heading"><button id="localPrev">Previous</button><span class="hint" id="localPage"></span><button id="localNext">Next</button></div><div id="localMessage" class="hint" role="status"></div><div class="queue-heading"><span id="localSelected" class="hint"></span><span class="spacer"></span><button class="primary" id="localAdd">Add selected to queue</button></div></div></dialog>
+<script>
+const $=id=>document.getElementById(id);
+let currentMode="smartphone";
+let photos=[], picked=new Set(), busy=false, connected=false, range='all', rangeDay='', previewId=null, lastPick=null, limit=160, stop=false, sequence=0, folder='~/Pictures/Sony-A6000', filtered=[];
+const dateLabels={all:'Camera library',latest:'Latest shot date',today:'Today',yesterday:'Yesterday',week:'Last 7 days',month:'Last 30 days',custom:'Custom date range',unknown:'Unknown date',day:'Capture date'};
+function localDate(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function dayAgo(n){const d=new Date();d.setDate(d.getDate()-n);return localDate(d)}
+function prettyDay(s){if(!s)return 'Unknown date';const d=new Date(s+'T12:00:00');return isNaN(d)?s:new Intl.DateTimeFormat(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric'}).format(d)}
+function fileSize(n){if(!n)return '';return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':Math.round(n/1e3)+' KB'}
+function sizeEstimate(items){const n=items.reduce((a,p)=>a+(p.size||0),0),unknown=items.filter(p=>!p.size).length;return (n?'~'+fileSize(n):'')+(unknown?(n?' + ':'')+unknown+' unknown size':'')}
+function notice(message,kind=''){ $('status').textContent=message;$('status').className='notice '+kind;$('status').hidden=!message}
+function connection(label,state){$('connectionState').textContent=label;$('dot').className='dot '+state}
+async function api(path,body){const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await res.json();if(!res.ok)throw Error(data.error||'Request failed');return data}
+function dates(){return [...new Set(photos.map(p=>p.day).filter(Boolean))].sort().reverse()}
+function dateMatch(p,r=range){const d=p.day;if(r==='all')return true;if(r==='unknown')return !d;if(!d)return false;if(r==='latest')return d===latestDay;if(r==='day')return d===rangeDay;if(r==='today')return d===dayAgo(0);if(r==='yesterday')return d===dayAgo(1);if(r==='week')return d>=dayAgo(6)&&d<=dayAgo(0);if(r==='month')return d>=dayAgo(29)&&d<=dayAgo(0);if(r==='custom'){let a=$('fromDate').value,b=$('toDate').value;return (!a||d>=a)&&(!b||d<=b)}return true}
+let latestDay='';
+function compareName(a,b){return a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})}
+function compareDate(a,b,asc=false){if(!a.day&&!b.day)return compareName(a,b);if(!a.day)return 1;if(!b.day)return -1;const c=a.day.localeCompare(b.day)||(a.date||a.day).localeCompare(b.date||b.day);return (asc?c:-c)||compareName(a,b)}
+function getFiltered(){const q=$('search').value.trim().toLowerCase(), sf=$('savedFilter').value;const rows=photos.filter(p=>dateMatch(p)&&(!$('mediaFilter').value||$('mediaFilter').value==='all'||(p.media||'jpeg')===$('mediaFilter').value)&&p.name.toLowerCase().includes(q)&&(sf==='all'||(sf==='new'&&p.import_status==='new')||(sf==='saved'&&p.import_status==='saved')||(sf==='match'&&p.import_status==='match')||(sf==='selected'&&picked.has(p.id))));const sort=$('sort').value;rows.sort((a,b)=>{if(sort==='oldest')return compareDate(a,b,true);if(sort==='name')return compareName(a,b);if(sort==='namedesc')return compareName(b,a);if(sort==='largest'||sort==='smallest'){if(!a.size&&b.size)return 1;if(a.size&&!b.size)return -1;return (sort==='largest'?b.size-a.size:a.size-b.size)||compareName(a,b)}if(sort==='selected')return Number(picked.has(b.id))-Number(picked.has(a.id))||compareDate(a,b);return compareDate(a,b)});if($('group').checked)rows.sort((a,b)=>{if(!a.day&&!b.day)return 0;if(!a.day)return 1;if(!b.day)return -1;return sort==='oldest'?a.day.localeCompare(b.day):b.day.localeCompare(a.day)});return rows}
+function updateDates(){latestDay=dates()[0]||'';const counts=new Map();for(const p of photos)if(p.day)counts.set(p.day,(counts.get(p.day)||0)+1);document.querySelectorAll('.date-option').forEach(b=>{b.classList.toggle('active',b.dataset.range===range);b.setAttribute('aria-pressed',String(b.dataset.range===range));b.querySelector('.n').textContent=b.dataset.range==='custom'?'':photos.filter(p=>dateMatch(p,b.dataset.range)).length});$('customRange').hidden=range!=='custom';const recent=$('recentDates');recent.replaceChildren();for(const day of [...counts.keys()].sort().reverse().slice(0,12)){let b=document.createElement('button');b.classList.toggle('active',range==='day'&&rangeDay===day);b.setAttribute('aria-pressed',String(range==='day'&&rangeDay===day));b.append(document.createTextNode(prettyDay(day)),Object.assign(document.createElement('span'),{textContent:counts.get(day)}));b.onclick=()=>{range='day';rangeDay=day;filterChanged()};recent.append(b)}if(!counts.size)recent.textContent=connected?'No capture dates reported.':'Connect to view dates.'}
+function badge(p){return p.import_status==='saved'?'Saved':p.import_status==='match'?'Possible match':''}
+function updateSelection(){ $('download').textContent=currentMode==='airmtp'?'Save selected originals':'Download selected'; $('transferMode').disabled=busy; for(const id of ['airPath','airIP','airStart','airEnd','airJpeg','airRaw','airVideo','airOther'])$(id).disabled=busy;const selected=photos.filter(p=>picked.has(p.id)), visibleCount=filtered.filter(p=>picked.has(p.id)).length, hidden=selected.length-visibleCount;const estimate=sizeEstimate(selected);$('selected').textContent=selected.length+' photo'+(selected.length===1?'':'s')+' selected'+(estimate?' · '+estimate:'')+(hidden?' · '+hidden+' outside filter':'');$('folder').textContent='Destination: '+folder+($('dateFolders').checked?'/[capture date]':'');$('download').disabled=busy||!connected||!selected.length;$('clear').disabled=busy||!selected.length;$('all').disabled=busy||!filtered.length||visibleCount===filtered.length;$('unselect').disabled=busy||!visibleCount;$('invert').disabled=busy||!filtered.length;$('connect').disabled=busy;$('address').disabled=busy;$('dateFolders').disabled=busy;$('toggle').disabled=busy;$('toggle').textContent=picked.has(previewId)?'Deselect':'Select';document.querySelectorAll('.choose').forEach(c=>{c.checked=picked.has(+c.dataset.id);c.disabled=busy;c.closest('.tile').classList.toggle('selected',c.checked)});document.querySelectorAll('.group-select').forEach(b=>{const list=filtered.filter(p=>(p.day||'')===b.dataset.day);const selected=list.every(p=>picked.has(p.id));b.textContent=selected?'Deselect date':'Select date';b.disabled=busy})}
+function selectionChanged(){if($('savedFilter').value==='selected'||$('sort').value==='selected'){render()}else updateSelection()}
+function pick(id,checked,shift=false){if(busy)return;if(shift&&lastPick!==null){const a=filtered.findIndex(x=>x.id===lastPick),b=filtered.findIndex(x=>x.id===id);if(a>=0&&b>=0){for(const p of filtered.slice(Math.min(a,b),Math.max(a,b)+1))checked?picked.add(p.id):picked.delete(p.id)}else checked?picked.add(id):picked.delete(id)}else checked?picked.add(id):picked.delete(id);lastPick=id;selectionChanged()}
+function photoUrl(p,kind){return 'photo/'+p.id+'/'+kind+'?v='+sequence}
+function tileFor(p){const tile=document.createElement('article');tile.className='tile'+(p.import_status==='saved'?' saved':'');const view=document.createElement('button');view.className='photo-button';view.setAttribute('aria-label','Preview '+p.name);const img=document.createElement('img');img.className='photo';img.loading='lazy';img.decoding='async';img.src=photoUrl(p,'thumb');img.alt=p.name;if(p.previewable===false){const placeholder=document.createElement('span');placeholder.className='photo';placeholder.style.cssText='display:flex;align-items:center;justify-content:center;background:#19212e;color:#c4d2e8;font-size:26px;font-weight:bold';placeholder.textContent=p.quality;view.append(placeholder);view.title='Original file: select to save';view.onclick=()=>pick(p.id,!picked.has(p.id));}else{view.append(img);view.onclick=()=>openPreview(p);}img.onerror=()=>{view.title='Thumbnail unavailable. Click to try a larger preview.'};const mark=badge(p);if(mark){const b=document.createElement('span');b.className='photo-badge'+(p.import_status==='match'?' match':'');b.textContent=mark;view.append(b)}const check=document.createElement('input');check.type='checkbox';check.className='choose';check.dataset.id=p.id;check.setAttribute('aria-label','Select '+p.name);check.onclick=e=>pick(p.id,check.checked,e.shiftKey);const info=document.createElement('div');info.className='info';const name=document.createElement('span');name.className='name';name.textContent=p.name;name.title=p.name;const meta=document.createElement('span');meta.className='meta';const time=p.date&&p.date.includes('T')?p.date.split('T')[1].slice(0,5):'';meta.textContent=[$('group').checked?time:p.day||'Unknown date',p.quality,fileSize(p.size)].filter(Boolean).join(' · ');info.append(name,meta);tile.append(view,check,info);return tile}
+function render(){filtered=getFiltered();const shown=filtered.slice(0,limit);const gallery=$('gallery');gallery.replaceChildren();const groups=new Map();for(const p of shown){const key=$('group').checked?(p.day||''):'__flat';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}for(const [day,list] of groups){const section=document.createElement('section');section.className='section';if(day!=='__flat'){const row=document.createElement('div');row.className='sectionhead';const header=document.createElement('h3');header.textContent=prettyDay(day);const count=document.createElement('span');count.className='sectioncount';const matches=filtered.filter(p=>(p.day||'')===day);count.textContent=matches.length+' photo'+(matches.length===1?'':'s');header.append(count);const select=document.createElement('button');select.className='group-select quiet';select.dataset.day=day;select.onclick=()=>{if(busy)return;const subset=filtered.filter(p=>(p.day||'')===day);const remove=subset.every(p=>picked.has(p.id));for(const p of subset)remove?picked.delete(p.id):picked.add(p.id);selectionChanged()};row.append(header,select);section.append(row)}const grid=document.createElement('div');grid.className='grid';for(const p of list)grid.append(tileFor(p));section.append(grid);gallery.append(section)}$('heading').textContent=range==='day'?prettyDay(rangeDay):dateLabels[range];$('count').textContent=connected?filtered.length+' of '+photos.length+' photos · '+photos.filter(p=>p.import_status==='saved').length+' saved'+(photos.some(p=>p.import_status==='match')?' · '+photos.filter(p=>p.import_status==='match').length+' possible matches':''):'Connect your camera to browse your photos.';$('shown').textContent=shown.length<filtered.length?'Showing '+shown.length+' of '+filtered.length:'';$('more').hidden=shown.length>=filtered.length;$('more').textContent='Show '+Math.min(160,filtered.length-shown.length)+' more photos';$('empty').hidden=!!shown.length;$('emptyTitle').textContent=connected?'No photos match these filters':'Your photos will appear here';$('emptyText').textContent=connected?'Try another capture date or reset the filters.':'Browse thumbnails and preview images before choosing what to save.';updateSelection()}
+function filterChanged(){limit=160;lastPick=null;updateDates();render()}
+function showPreview(p,kind='preview'){previewId=p.id;if(p.previewable===false){$('preview').removeAttribute('src');$('preview').alt='No preview for '+p.name;$('previewTitle').textContent=p.name;$('previewMeta').textContent=p.quality+' original · '+fileSize(p.size);$('original').disabled=true;const idx=filtered.findIndex(x=>x.id===p.id);$('prev').disabled=idx<=0;$('next').disabled=idx>=filtered.length-1;updateSelection();return;}$('previewTitle').textContent=p.name;const idx=filtered.findIndex(x=>x.id===p.id);$('previewPosition').textContent=idx>=0?(idx+1)+' of '+filtered.length:'Outside current filter';$('preview').alt=p.name;$('preview').onerror=()=>{$('previewMeta').textContent='Preview unavailable. Try the other preview size or refresh the camera connection.'};$('preview').src=photoUrl(p,kind);$('previewMeta').textContent=[p.date||'Unknown capture date',p.quality,fileSize(p.size),badge(p)].filter(Boolean).join(' · ');$('original').disabled=kind==='full';$('original').textContent=kind==='full'?'Full-res requested':'Full-res preview';$('prev').disabled=idx<=0;$('next').disabled=idx<0||idx>=filtered.length-1;updateSelection()}
+function openPreview(p){showPreview(p);if(!$('modal').open)$('modal').showModal()}
+function movePreview(step){const i=filtered.findIndex(p=>p.id===previewId);if(i>=0&&filtered[i+step])showPreview(filtered[i+step])}
+$('prev').onclick=()=>movePreview(-1);$('next').onclick=()=>movePreview(1);$('original').onclick=()=>{const p=photos.find(p=>p.id===previewId);if(p)showPreview(p,'full')};$('close').onclick=()=>$('modal').close();$('toggle').onclick=()=>pick(previewId,!picked.has(previewId));
+document.addEventListener('keydown',e=>{if(!$('modal').open)return;if(e.key==='ArrowLeft'){e.preventDefault();movePreview(-1)}else if(e.key==='ArrowRight'){e.preventDefault();movePreview(1)}else if(e.code==='Space'&&!e.repeat){e.preventDefault();pick(previewId,!picked.has(previewId))}});$('modal').addEventListener('close',()=>{ $('preview').removeAttribute('src');previewId=null});
+document.querySelectorAll('.date-option').forEach(b=>b.onclick=()=>{range=b.dataset.range;filterChanged()});for(const id of ['fromDate','toDate','savedFilter','group','sort'])$(id).onchange=filterChanged;$('search').oninput=filterChanged;$('tileSize').oninput=e=>document.documentElement.style.setProperty('--tile',e.target.value+'px');$('dateFolders').onchange=updateSelection;$('more').onclick=()=>{limit+=160;render()};$('all').onclick=()=>{filtered.forEach(p=>picked.add(p.id));selectionChanged()};$('unselect').onclick=()=>{filtered.forEach(p=>picked.delete(p.id));selectionChanged()};$('invert').onclick=()=>{filtered.forEach(p=>picked.has(p.id)?picked.delete(p.id):picked.add(p.id));selectionChanged()};$('clear').onclick=()=>{picked.clear();selectionChanged()};$('reset').onclick=()=>{$('mediaFilter').value='all';range='all';rangeDay='';$('fromDate').value='';$('toDate').value='';$('savedFilter').value='all';$('mediaFilter').value='all';$('search').value='';$('sort').value='newest';$('group').checked=true;filterChanged()};
+$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&!confirm('Import the chosen date and file types to the local inbox? You can select files individually after transfer.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;connected=false;photos=[];picked.clear();sequence++;limit=160;range='all';rangeDay='';$('savedFilter').value='all';$('mediaFilter').value='all';$('search').value='';$('group').checked=true;connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. Follow the transfer log under Network and cloud backup.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';if(currentMode==='smartphone')$('address').value=data.address;connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error')}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
+$('address').addEventListener('keydown',e=>{if(e.key==='Enter'&&!busy)$('connect').click()});
+$('cancel').onclick=()=>{stop=true;$('cancel').disabled=true;$('cancel').textContent='Stopping…'};
+$('download').onclick=async()=>{if(busy)return;const rows=photos.filter(p=>picked.has(p.id));if(!rows.length)return;const outside=rows.filter(p=>!filtered.some(f=>f.id===p.id)).length;if(outside&&!confirm('Download all '+rows.length+' selected photos, including '+outside+' outside the current filter?'))return;busy=true;stop=false;updateSelection();const bar=$('progress');$('progressWrap').hidden=false;bar.max=rows.length;bar.value=0;$('progressText').textContent='0 / '+rows.length;$('cancel').hidden=false;$('cancel').disabled=false;$('cancel').textContent='Stop after current';let failures=[],warnings=[],done=0,saved=0,bytes=0;const start=performance.now(),dateFolders=$('dateFolders').checked,queueUpload=$('queueUploads').checked;workflowButtons();try{await savePrefs()}catch(e){busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;updateSelection();workflowButtons();notice(e.message,'error');return}
+for(const p of rows){if(stop)break;notice('Downloading '+(done+1)+' of '+rows.length+': '+p.name);try{const result=await api('save',{id:p.id,date_folders:dateFolders,queue_upload:queueUpload});p.import_status='saved';picked.delete(p.id);saved++;bytes+=result.bytes||0;if(result.warning)warnings.push(result.warning)}catch(e){failures.push(p.name+': '+e.message)}done++;bar.value=done;const speed=bytes/Math.max(1,(performance.now()-start)/1000);$('progressText').textContent=done+' / '+rows.length+(speed?' · '+fileSize(speed)+'/s avg':'');updateSelection()}
+if(currentMode==='smartphone'&&$('restoreAfter').checked&&(saved>0||stop)&&!workStatus?.manual_network){notice('Local downloads complete. Restoring internet and NordVPN…');try{await restoreInternet()}catch(e){warnings.push('Restore internet: '+e.message);workMessage(e.message,true)}}busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;render();workflowButtons();await pollWorkflow();const rest=rows.length-done;if(workStatus?.manual_network&&currentMode==='smartphone')warnings.push('Reconnect normal Wi-Fi and VPN, then click Confirm internet restored to allow uploads.');notice('Saved '+saved+' of '+rows.length+' photos'+(bytes?' ('+fileSize(bytes)+')':'')+'.'+(rest?' Stopped with '+rest+' remaining.':'')+(failures.length?'\n'+failures.join('\n'):'')+(warnings.length?'\n'+[...new Set(warnings)].join('\n'):''),failures.length||warnings.length?'error':'success')};
+let systemLoaded=false,systemInFlight=false,pollInFlight=false,workStatus=null,configDirty=false;
+const workflowFields=['manageWifi','manageVpn','restoreAfter','cameraProfile','internetProfile','remoteProfile','remoteFolder','queueUploads','autoUpload'];
+function prefs(){return {manage_wifi:$('manageWifi').checked,manage_vpn:$('manageVpn').checked,restore_after:$('restoreAfter').checked,camera_uuid:$('cameraProfile').value,internet_uuid:$('internetProfile').value,remote:$('remoteProfile').value,remote_folder:$('remoteFolder').value.trim()||'Sony-A6000',queue_uploads:$('queueUploads').checked,auto_upload:$('autoUpload').checked}}
+function workMessage(msg,error=false){$('workMessage').textContent=msg;$('workMessage').style.color=error?'#ffc4bd':'var(--soft)'}
+function fillSelect(el,items,value,placeholder){el.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=placeholder;el.append(empty);for(const item of items){const opt=document.createElement('option');opt.value=item.value;opt.textContent=item.label;el.append(opt)}if(value&&!items.some(i=>i.value===value)){const old=document.createElement('option');old.value=value;old.textContent='Previously selected (unavailable): '+value;el.append(old)}el.value=value||''}
+function workflowButtons(){$('connectDrive').disabled=busy||workStatus?.cloud_setup?.state==='running'||Boolean(workStatus?.recovery||workStatus?.camera_active);$('testRemote').disabled=busy||Boolean(workStatus?.recovery||workStatus?.camera_active);for(const id of workflowFields)$(id).disabled=busy||Boolean(workStatus?.manual_network&&['manageWifi','manageVpn','cameraProfile','internetProfile'].includes(id));$('savePrefs').disabled=busy;$('restoreInternet').disabled=busy;$('refreshSystem').disabled=busy||systemInFlight;$('queueExisting').disabled=busy;$('retryUploads').disabled=busy||Boolean(workStatus?.camera_active)||Boolean(workStatus?.recovery)}
+function applyWorkflow(data){workStatus=data;renderUploadDashboard(data);renderCloudSetup(data);const c=data.counts||{};const active=data.camera_active||data.recovery;$('workflowBadge').textContent=active?'Camera session / restore pending':(c.uploading?'Uploading':c.pending?'Backup pending':'Ready');$('queueCounts').textContent=(c.pending||0)+' pending · '+(c.uploading||0)+' uploading · '+(c.uploaded||0)+' uploaded · '+(c.failed||0)+' failed';const list=$('jobList');list.replaceChildren();for(const j of data.jobs||[]){const row=document.createElement('div');row.className='job-row';const left=document.createElement('div');const name=document.createElement('b');name.textContent=j.path;const dest=document.createElement('small');dest.textContent=j.remote+':'+j.dest+(j.verification?' · '+j.verification:'');left.append(name,dest);if(j.error){const err=document.createElement('small');err.className='job-error';err.textContent=j.error;left.append(err)}const status=document.createElement('span');status.className='job-status '+j.status;status.textContent=j.status;const controls=document.createElement('div');controls.className='job-controls';controls.append(status);if(j.status==='failed'){const retry=document.createElement('button');retry.textContent='Requeue';retry.onclick=()=>changeJob(j.id,'retry');controls.append(retry)}if(['pending','failed'].includes(j.status)){const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>changeJob(j.id,'remove');controls.append(remove)}row.append(left,controls);list.append(row)}workflowButtons()}
+let lastDriveReady='';
+function renderCloudSetup(d){const setup=d.cloud_setup||{};$('driveSetupStatus').textContent=setup.message||'';$('connectDrive').disabled=busy||setup.state==='running'||Boolean(d.recovery||d.camera_active);$('testRemote').disabled=busy||Boolean(d.recovery||d.camera_active);$('manualHint').hidden=!d.manual_network;if(d.manual_network)$('restoreInternet').textContent='Confirm internet restored';if(setup.state==='ready'&&lastDriveReady!==setup.remote){lastDriveReady=setup.remote;refreshSystem(true).then(()=>{if([...($('remoteProfile').options||[])].some(x=>x.value===setup.remote)){$('remoteProfile').value=setup.remote;configDirty=true;workMessage('Connected. Save settings to use '+setup.remote+' for backup.')}})}}
+$('connectDrive').onclick=async()=>{try{if(!confirm('Open Google sign-in to create a new limited-access rclone remote?'))return;await api('setup-drive',{name:$('driveName').value.trim()||'SonyDrive'});await pollWorkflow()}catch(e){$('driveSetupStatus').textContent=e.message}};
+$('testRemote').onclick=async()=>{try{$('driveSetupStatus').textContent='Checking remote…';const d=await api('test-remote',{remote:$('remoteProfile').value});$('driveSetupStatus').textContent=d.message}catch(e){$('driveSetupStatus').textContent=e.message}};
+async function refreshSystem(force=false){if(systemInFlight)return;systemInFlight=true;workflowButtons();try{const d=await api('system-status',{});const selected=(!systemLoaded||force&&!configDirty)?d.settings:prefs();const p=d.profiles||[];fillSelect($('cameraProfile'),p.filter(x=>x.kind==='wifi').map(x=>({value:x.uuid,label:x.name+(x.camera?' · DIRECT':'')})),selected.camera_uuid,'Auto-detect saved Sony DIRECT profile');fillSelect($('internetProfile'),p.filter(x=>!x.camera&&x.uuid!==selected.camera_uuid).map(x=>({value:x.uuid,label:x.name+' · '+x.kind})),selected.internet_uuid,'Remember current Wi-Fi automatically');fillSelect($('remoteProfile'),(d.remotes||[]).map(x=>({value:x,label:x})),selected.remote,'Choose an authorised remote');$('remoteFolder').value=selected.remote_folder||'Sony-A6000';$('manageWifi').checked=selected.manage_wifi;$('manageVpn').checked=selected.manage_vpn;$('restoreAfter').checked=selected.restore_after;$('queueUploads').checked=selected.queue_uploads;$('autoUpload').checked=selected.auto_upload;$('installHelp').textContent=d.rclone_installed===false?(d.platform==='win32'?'Install rclone with winget install Rclone.Rclone, then restart this app.':'Install rclone with your package manager (Debian: sudo apt install rclone), then refresh setup.'):'Existing remotes may be reused below.';$('systemLine').textContent=d.manual_network?'Manual network mode · use Wi-Fi and VPN controls in your operating system':(d.active?.length?'Active: '+d.active.map(x=>x.name).join(', '):'No active Wi-Fi/Ethernet profile reported')+' · NordVPN: '+(d.vpn?.state||'unknown')+(d.network_error?' · '+d.network_error:'');$('rcloneHint').textContent=d.rclone_error?'Rclone not ready: '+d.rclone_error:'Configure Google Drive using rclone config, then select your remote here.';systemLoaded=true;applyWorkflow(d);if(d.recovery&&!connected)workMessage('A previous camera session needs restoration. Select the internet profile if needed, then click Restore internet.',true)}catch(e){workMessage(e.message,true)}finally{systemInFlight=false;workflowButtons()}}
+async function pollWorkflow(){if(pollInFlight)return;pollInFlight=true;try{applyWorkflow(await api('workflow-status',queuePage()))}catch(e){workMessage('Workflow status unavailable: '+e.message,true)}finally{pollInFlight=false}}
+async function savePrefs(){const result=await api('configure',{preferences:prefs()});configDirty=false;return result}
+for(const id of workflowFields)$(id).onchange=()=>{configDirty=true};
+$('savePrefs').onclick=async()=>{try{await savePrefs();workMessage('Settings saved.');await pollWorkflow()}catch(e){workMessage(e.message,true)}};
+$('refreshSystem').onclick=()=>refreshSystem(true);
+async function restoreInternet(){const manual=Boolean(workStatus?.manual_network);if(manual&&!confirm('Have you reconnected normal internet Wi-Fi and restored your VPN if needed?'))throw Error('Internet restoration not confirmed. Uploads remain blocked.');const d=await api('restore',{internet_uuid:$('internetProfile').value,confirmed:manual});connected=currentMode==='airmtp'&&photos.length>0;connection(connected?'Local originals ready':'Internet restored','');$('connect').textContent='Connect camera';configDirty=false;workMessage(d.message);await refreshSystem(true);return d}
+$('restoreInternet').onclick=async()=>{if(busy)return;busy=true;updateSelection();workflowButtons();try{await savePrefs();await restoreInternet();notice('Internet connection restored. Reconnect camera to import more photos.','success')}catch(e){notice(e.message,'error');workMessage(e.message,true)}finally{busy=false;updateSelection();workflowButtons()}};
+$('retryUploads').onclick=async()=>{try{await savePrefs();await api('retry-uploads',{});workMessage('Upload queue enabled. Waiting for the preferred internet network and VPN if required.');await pollWorkflow()}catch(e){workMessage(e.message,true)}};
+$('queueExisting').onclick=async()=>{if(!confirm('Queue every saved media file (excluding AirMTP inbox) in the local Sony import folder for upload to the selected remote? This can include older photos.'))return;try{await savePrefs();const d=await api('queue-existing',{});workMessage(d.queued+' files added to the queue.'+(d.errors?.length?' Errors: '+d.errors.join('; '):''),!!d.errors?.length);await pollWorkflow()}catch(e){workMessage(e.message,true)}};
+
+let jobOffset=0,localOffset=0,localRows=[],localPicked=new Map(),localCount=0,localLoading=false,localAdding=false;
+function queuePage(){return {status:$('jobFilter').value||'all',query:$('jobSearch').value||'',offset:jobOffset}}
+function bytesLabel(n){return n?fileSize(n):'0 B'}
+function renderUploadDashboard(data){
+ const c=data.counts||{},stats=data.stats||{},p=data.progress||{};
+ for(const k of ['pending','uploading','uploaded','failed']){$(k+'Count').textContent=c[k]||0;$(k+'Bytes').textContent=bytesLabel(stats[k]?.bytes||0)}
+ const active=data.camera_active||data.recovery;
+ $('queueDestination').textContent=data.settings?.remote?'Destination: '+data.settings.remote+':'+data.settings.remote_folder:'Choose a cloud destination above.';
+ $('queueState').textContent=data.paused?(c.uploading?'Pausing after current file':'Queue paused'):active?'Waiting for camera session to finish':c.uploading?'Uploading now':c.pending?'Files waiting to upload':c.failed?'Some files need attention':'Ready';
+ $('pauseUploads').textContent=data.paused?'Resume queue':'Pause after current';
+ const sent=Math.min(p.sent||0,p.bytes||0), pct=p.bytes?Math.round(100*sent/p.bytes):0;
+ $('uploadBar').value=pct;
+ const eta=p.speed>0&&p.bytes>sent?Math.ceil((p.bytes-sent)/p.speed):0;
+ $('queueProgress').textContent=p.file?p.file+' · '+bytesLabel(sent)+' / '+bytesLabel(p.bytes)+' · '+pct+'%'+(p.speed?' · '+fileSize(p.speed)+'/s':'')+(eta?' · ~'+Math.ceil(eta/60)+' min left':''):(data.message||'No active upload.');
+ const total=data.total??(data.jobs||[]).length;
+ $('jobPage').textContent=total?((data.offset||0)+1)+'–'+Math.min((data.offset||0)+50,total)+' of '+total:'No matching jobs';
+ $('jobPrev').disabled=jobOffset===0;$('jobNext').disabled=jobOffset+50>=total;
+}
+async function changeJob(id,action){if(action==='remove'&&!confirm('Remove this job from the queue? Your local file is kept.'))return;try{await api('job-action',{id,action});await pollWorkflow()}catch(e){workMessage(e.message,true)}}
+$('pauseUploads').onclick=async()=>{try{await api('upload-pause',{paused:!workStatus?.paused});await pollWorkflow()}catch(e){workMessage(e.message,true)}};
+$('jobFilter').onchange=()=>{jobOffset=0;pollWorkflow()};
+$('jobSearch').oninput=()=>{jobOffset=0;pollWorkflow()};
+$('jobPrev').onclick=()=>{jobOffset=Math.max(0,jobOffset-50);pollWorkflow()};
+$('jobNext').onclick=()=>{jobOffset+=50;pollWorkflow()};
+function showLocalSelection(){let size=0;for(const f of localPicked.values())size+=f.bytes;$('localSelected').textContent=localPicked.size+' selected · '+bytesLabel(size);$('localAdd').disabled=localAdding||!localPicked.size}
+function renderLocal(){const list=$('localList');list.replaceChildren();for(const f of localRows){const row=document.createElement('label');row.className='local-row';const cb=document.createElement('input');cb.type='checkbox';cb.checked=localPicked.has(f.path);cb.disabled=localAdding;cb.onchange=()=>{cb.checked?localPicked.set(f.path,f):localPicked.delete(f.path);showLocalSelection()};const name=document.createElement('span');name.textContent=f.path;const size=document.createElement('small');size.textContent=bytesLabel(f.bytes);row.append(cb,name,size);list.append(row)}$('localPage').textContent=localCount?(localOffset+1)+'–'+Math.min(localOffset+100,localCount)+' of '+localCount:'No saved files found';$('localPrev').disabled=localOffset===0||localAdding;$('localNext').disabled=localOffset+100>=localCount||localAdding;showLocalSelection()}
+async function loadLocal(){if(localLoading||localAdding)return;localLoading=true;try{const requested=$('localSearch').value||'';const d=await api('local-media',{query:requested,offset:localOffset});localRows=d.files;localCount=d.total;renderLocal();if(requested!==($('localSearch').value||'')){localLoading=false;return loadLocal()}}catch(e){$('localMessage').textContent=e.message}finally{localLoading=false}}
+$('chooseLocal').onclick=()=>{localOffset=0;localPicked.clear();$('localSearch').value='';$('localMessage').textContent='';$('localDialog').showModal();loadLocal()};
+$('localClose').onclick=()=>{if(!localAdding)$('localDialog').close()};
+$('localSearch').oninput=()=>{localOffset=0;loadLocal()};
+$('localPrev').onclick=()=>{localOffset=Math.max(0,localOffset-100);loadLocal()};
+$('localNext').onclick=()=>{localOffset+=100;loadLocal()};
+$('localAll').onclick=()=>{for(const f of localRows)localPicked.set(f.path,f);renderLocal()};
+$('localClear').onclick=()=>{localPicked.clear();renderLocal()};
+$('localAdd').onclick=async()=>{if(localAdding||!localPicked.size)return;localAdding=true;renderLocal();let count=0,duplicates=0,errors=[];try{await savePrefs();for(const f of [...localPicked.values()]){try{const d=await api('queue-local',{path:f.path});d.queued?count++:duplicates++;localPicked.delete(f.path)}catch(e){errors.push(f.path+': '+e.message)}$('localMessage').textContent='Adding files: '+count+' added, '+duplicates+' already queued…'}}catch(e){errors.push(e.message)}finally{localAdding=false;renderLocal();$('localMessage').textContent=count+' added, '+duplicates+' already queued.'+(errors.length?' '+errors.join('; '):'');await pollWorkflow()}};
+
+function updateMode(){const mode=$('transferMode').value||'smartphone';$('airPanel').hidden=mode!=='airmtp';$('address').hidden=mode!=='smartphone';$('connect').textContent=mode==='airmtp'?'Import originals':mode==='inbox'?'Open local inbox':'Connect camera';if(mode==='airmtp'&&!busy)notice('Join normal Wi-Fi on both devices, then choose Send to Computer on the camera.');if(mode==='inbox'&&!busy)notice('Open locally imported originals without connecting the camera.');}
+$('transferMode').onchange=updateMode;
+$('mediaFilter').onchange=()=>filterChanged();
+updateMode();updateDates();render();refreshSystem();setInterval(pollWorkflow,2500);
+</script></body></html>
+"""
+
+def capture_day(value):
+    # Sony normally reports an ISO timestamp; accept common compact or
+    # EXIF-style year-first dates without guessing day/month order.
+    match = re.match(r"^(\d{4})[-/:]?(\d{2})[-/:]?(\d{2})(?!\d)", str(value).strip())
+    if not match:
+        return ""
+    try:
+        return date(*(int(part) for part in match.groups())).isoformat()
+    except ValueError:
+        return ""
+
+
+def photo_key(photo):
+    resource = urllib.parse.urlsplit(photo["full"])
+    # Independent of the camera's changing IP address and port.
+    identity = [photo["name"], photo["date"], photo["size"], resource.path, resource.query]
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+
+
+
+MEDIA_TYPES = {
+    "jpeg": (".jpg", ".jpeg"),
+    "raw": (".arw", ".nef", ".cr2", ".cr3", ".raf", ".dng", ".rw2", ".orf", ".srw"),
+    "video": (".mp4", ".mts", ".m2ts", ".mov", ".avi", ".mxf"),
+    "other": (".heif", ".heic", ".tif", ".tiff", ".png"),
+}
+MEDIA_EXTENSIONS = frozenset(ext for values in MEDIA_TYPES.values() for ext in values)
+STAGING_NAME = ".airmtp-inbox"
+
+
+def media_type(name):
+    ext = Path(name).suffix.lower()
+    return next((kind for kind, values in MEDIA_TYPES.items() if ext in values), "other")
+
+
+class AirMTP:
+    """Run upstream AirMTP as a separate program, once per import batch.
+
+    Sony MTP sessions end after each invocation, so keep completed originals
+    in a private local inbox for subsequent browsing, selection and copying.
+    """
+    def __init__(self, output):
+        self.output = output
+        self.inbox = output / STAGING_NAME
+        self.photos = []
+        self.lock = threading.RLock()
+        self.inbox.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.inbox.is_symlink() or not self.inbox.resolve().is_relative_to(output):
+            raise ValueError("Unsafe AirMTP inbox path.")
+
+    @staticmethod
+    def script(path=""):
+        candidates = [Path(path).expanduser()] if path else [
+            Path.home() / "airmtp" / "airmtp.py",
+            Path.home() / "airmtp-master" / "airmtp.py",
+            Path(__file__).resolve().parent / "airmtp" / "airmtp.py",
+        ]
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate.resolve()
+        raise RuntimeError("AirMTP not found. Run git clone https://github.com/shezi/airmtp.git ~/airmtp while online, or enter the path to its airmtp.py.")
+
+    @staticmethod
+    def options(config):
+        ip = str(config.get("ip") or "auto").strip()
+        if ip != "auto":
+            ip = private_address(ip)
+        kinds = config.get("types") or ["jpeg", "raw", "video", "other"]
+        if not isinstance(kinds, list) or not kinds or any(k not in MEDIA_TYPES for k in kinds):
+            raise ValueError("Choose valid file types for AirMTP.")
+        dates = []
+        for key in ("start", "end"):
+            value = config.get(key, "")
+            try:
+                dates.append(date.fromisoformat(value) if value else None)
+            except (TypeError, ValueError):
+                raise ValueError("Enter valid AirMTP start and end dates.")
+        if all(dates) and dates[0] > dates[1]:
+            raise ValueError("Start date must be before end date.")
+        args = ["--ipaddress", ip, "--action", "getfiles",
+                "--extlist", *sorted({x[1:] for k in kinds for x in MEDIA_TYPES[k]}),
+                "--cameratransferlist", "ignore", "--downloadhistory", "ignore",
+                "--ifexists", "uniquename", "--realtimedownload", "disabled",
+                "--camerasleepwhendone", "yes", "--maxclockdeltabeforesync", "disablesync",
+                "--dirnamespec", "@capturedate@/@capturetime@/@slotnumber@"]
+        for flag, value in zip(("--startdate", "--enddate"), dates):
+            if value:
+                args.extend([flag, value.strftime("%m/%d/%y")])
+        return args
+
+    def ingest(self, script, args, flow):
+        # A unique, isolated directory per batch. Failed batches remain
+        # quarantined and never appear in the gallery or cloud queue.
+        pending = Path(tempfile.mkdtemp(prefix="partial-", dir=self.inbox))
+        log = pending / "transfer.log"
+        cmd = [sys.executable, "-u", str(script), *args, "--outputdir", str(pending)]
+        flow.message = "AirMTP is importing originals. Keep Send to Computer open."
+        with log.open("wb") as handle:
+            proc = subprocess.Popen(cmd, cwd=script.parent, stdin=subprocess.DEVNULL,
+                                    stdout=handle, stderr=subprocess.STDOUT,
+                                    env={**os.environ, "LC_ALL": "C"})
+            self.process = proc
+            try:
+                start = time.monotonic()
+                while proc.poll() is None:
+                    if flow.stop_event.is_set():
+                        raise RuntimeError("AirMTP interrupted; unfinished batch is quarantined.")
+                    if time.monotonic() - start > 6 * 3600:
+                        raise RuntimeError("AirMTP exceeded its six-hour import limit.")
+                    with log.open("rb") as read:
+                        read.seek(max(0, log.stat().st_size - 2048))
+                        last = read.read().decode("utf-8", "replace").strip().splitlines()
+                    flow.message = "AirMTP: " + (last[-1][-240:] if last else "Waiting for camera...")
+                    time.sleep(1)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        proc.kill(); proc.wait()
+                self.process = None
+        if proc.returncode:
+            with log.open("rb") as read:
+                read.seek(max(0, log.stat().st_size - 3000))
+                tail = read.read().decode("utf-8", "replace")
+            raise RuntimeError("AirMTP import failed. Check Send to Computer, the camera's registered computer and its IP. Partial files were kept out of the gallery.\n" + tail[-1800:])
+        done = pending.with_name("batch-" + pending.name.removeprefix("partial-"))
+        pending.rename(done)
+        flow.message = "AirMTP finished. Originals are in the local inbox."
+
+    def catalogue(self):
+        self.photos = []
+        for batch in sorted(self.inbox.glob("batch-*"), reverse=True):
+            if not batch.is_dir() or batch.is_symlink():
+                continue
+            for path in sorted(batch.rglob("*")):
+                if path.suffix.lower() not in MEDIA_EXTENSIONS or path.is_symlink() or not path.is_file():
+                    continue
+                if not path.resolve().is_relative_to(batch.resolve()):
+                    continue
+                parts = path.relative_to(batch).parts
+                # AirMTP's capture date/time renaming tokens, not import time.
+                day = capture_day(parts[0]) if len(parts) >= 4 else ""
+                stamp = day
+                if day and re.fullmatch(r"\d{6}", parts[1]):
+                    stamp += "T" + ":".join(parts[1][i:i+2] for i in (0, 2, 4))
+                size = path.stat().st_size
+                if not size:
+                    continue
+                # Batch-specific identity avoids false matches across cameras.
+                resource = "airmtp://inbox/" + urllib.parse.quote(str(path.relative_to(self.inbox)))
+                self.photos.append({"name": path.name, "date": stamp, "quality": path.suffix[1:].upper(),
+                                    "size": size, "full": resource, "local": path, "media": media_type(path.name),
+                                    "previewable": path.suffix.lower() in MEDIA_TYPES["jpeg"]})
+        return self.photos
+
+    def preview(self, photo):
+        if not photo["previewable"]:
+            raise ValueError("Original format has no browser JPEG preview.")
+        with photo["local"].open("rb") as f:
+            data = f.read(32 * 1024 * 1024 + 1)
+        if len(data) > 32 * 1024 * 1024 or not data.startswith(b"\xff\xd8"):
+            raise ValueError("JPEG preview unavailable.")
+        return data
+
+    def download(self, photo, output):
+        # Atomic local copy with collision protection. The inbox stays intact.
+        output.mkdir(parents=True, exist_ok=True)
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=output, prefix=".airmtp-save-", delete=False) as target:
+                temp = Path(target.name)
+                with photo["local"].open("rb") as source:
+                    shutil.copyfileobj(source, target, 1024 * 1024)
+            if temp.stat().st_size != photo["size"]:
+                raise IOError("Inbox file changed; no file was saved.")
+            os.utime(temp, (photo["local"].stat().st_atime, photo["local"].stat().st_mtime))
+            base = Path(photo["name"])
+            for i in range(10000):
+                path = output / (base.name if i == 0 else f"{base.stem}-{i}{base.suffix}")
+                try:
+                    if os.name=="nt":
+                        os.rename(temp,path)  # Windows rename refuses to replace an existing file.
+                    else:
+                        os.link(temp,path)
+                    return path.name
+                except FileExistsError:
+                    continue
+            raise IOError("Too many duplicate filenames.")
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+
+
+class Workflow:
+    """Local network recovery and explicitly authorised file-only cloud queue."""
+    DEFAULTS = {"manage_wifi": True, "manage_vpn": True, "restore_after": True,
+                "queue_uploads": False, "auto_upload": False, "camera_uuid": "",
+                "internet_uuid": "", "remote": "", "remote_folder": "Sony-A6000",
+                "vpn_required": False}
+    def __init__(self, output, runner=None):
+        self.output = output
+        self.runner = runner or self.command
+        self.real_commands = runner is None
+        self.manual_network = self.real_commands and (not sys.platform.startswith("linux") or not shutil.which("nmcli"))
+        self.cloud_setup = {"state":"idle","remote":"","message":""}
+        self.cloud_lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.stop_event = threading.Event()
+        self.wake = threading.Event()
+        self.thread = None
+        self.camera_active = False
+        self.progress = {}
+        self.message = ""
+        self.manual_upload = False
+        self.output.mkdir(parents=True, exist_ok=True)
+        self.db_path = self.output / ".sony-picker-v4.sqlite3"
+        # One running production manager per import directory. Test doubles
+        # deliberately bypass this process lock to test reopening the database.
+        self.instance_lock = None
+        if self.real_commands:
+            lockpath=self.output / ".sony-picker-v4.lock"
+            if lockpath.is_symlink():
+                raise ValueError("Workflow lock must not be a symlink.")
+            fd=os.open(lockpath,os.O_CREAT|os.O_RDWR|getattr(os,"O_NOFOLLOW",0),0o600)
+            self.instance_lock=os.fdopen(fd,"r+b")
+            try:
+                if os.name=="nt":
+                    if os.fstat(fd).st_size==0:
+                        self.instance_lock.write(b"0");self.instance_lock.flush()
+                    self.instance_lock.seek(0)
+                    msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+                else:
+                    fcntl.flock(self.instance_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except OSError:
+                self.instance_lock.close()
+                raise RuntimeError("Another Sony Photo Picker is running for this folder. Close it first.")
+        if self.db_path.is_symlink():
+            raise ValueError("Workflow database must not be a symlink.")
+        with self.db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS jobs(
+                  id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha256 TEXT NOT NULL,
+                  md5 TEXT NOT NULL, bytes INTEGER NOT NULL, remote TEXT NOT NULL,
+                  dest TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                  attempts INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+                  verification TEXT NOT NULL DEFAULT '', updated REAL NOT NULL,
+                  UNIQUE(path, sha256, remote, dest));
+                UPDATE jobs SET status='pending', error='Interrupted; ready to retry'
+                  WHERE status='uploading';
+            """)
+        os.chmod(self.db_path, 0o600)
+
+    @contextmanager
+    def db(self):
+        connection = sqlite3.connect(self.db_path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    @staticmethod
+    def command(args, timeout=15):
+        try:
+            result = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                                    env={**os.environ, "LC_ALL": "C"})
+        except FileNotFoundError:
+            raise RuntimeError(f"{args[0]} is not installed.")
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"{args[0]} timed out.")
+        if result.returncode:
+            raise RuntimeError(f"{args[0]}: {(result.stderr or result.stdout).strip()[-600:] or 'command failed'}")
+        return result.stdout.strip()
+
+    def get(self, key, default=None):
+        with self.db() as db:
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            return json.loads(row[0]) if row else default
+
+    def put(self, key, value):
+        with self.db() as db:
+            db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (key, json.dumps(value)))
+
+    def settings(self):
+        result={**self.DEFAULTS, **self.get("preferences", {})}
+        if self.manual_network:
+            result.update(manage_wifi=False,manage_vpn=False,camera_uuid="",internet_uuid="",vpn_required=False)
+        return result
+
+    @staticmethod
+    def profile_id(value):
+        if value and not re.fullmatch(r"[a-fA-F0-9-]{36}", value):
+            raise ValueError("Choose a valid saved NetworkManager profile.")
+        return value
+
+    @staticmethod
+    def remote_name(value):
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}", value):
+            raise ValueError("Choose an authorised rclone remote.")
+        return value
+
+    @staticmethod
+    def remote_folder(value):
+        value = str(value).strip().strip("/")
+        if not value or len(value) > 180 or any(p in ("", ".", "..") for p in value.split("/")) or re.search(r"[\\:\x00-\x1f]", value):
+            raise ValueError("Choose a non-empty cloud folder, e.g. Sony-A6000/Trip.")
+        return value
+
+    def configure(self, incoming):
+        current = self.settings()
+        if not isinstance(incoming, dict):
+            raise ValueError("Invalid settings.")
+        for key in ("manage_wifi", "manage_vpn", "restore_after", "queue_uploads", "auto_upload"):
+            if key in incoming:
+                if type(incoming[key]) is not bool:
+                    raise ValueError("Invalid setting: "+key)
+                current[key] = incoming[key]
+        for key in ("camera_uuid", "internet_uuid"):
+            if key in incoming:
+                current[key] = self.profile_id(str(incoming[key]))
+        if "remote" in incoming:
+            current["remote"] = self.remote_name(str(incoming["remote"])) if incoming["remote"] else ""
+        if "remote_folder" in incoming:
+            current["remote_folder"] = self.remote_folder(incoming["remote_folder"])
+        if current["queue_uploads"] and not current["remote"]:
+            raise ValueError("Choose an authorised rclone remote before enabling cloud backup.")
+        if current["camera_uuid"] and current["camera_uuid"] == current["internet_uuid"]:
+            raise ValueError("Camera and internet profiles must be different.")
+        if self.manual_network:
+            current.update(manage_wifi=False,manage_vpn=False,camera_uuid="",internet_uuid="",vpn_required=False)
+        self.put("preferences", current)
+        self.wake.set()
+        return current
+
+    def profiles(self, active=False):
+        if self.manual_network:
+            return []
+        args = ["nmcli", "-t", "-e", "no", "-f", "UUID,TYPE,DEVICE,NAME", "connection", "show"]
+        if active:
+            args.append("--active")
+        result = []
+        for line in self.runner(args, 8).splitlines():
+            parts = line.split(":", 3)
+            if len(parts) != 4:
+                continue
+            uid, kind, device, name = parts
+            if not re.fullmatch(r"[a-fA-F0-9-]{36}",uid):
+                continue
+            if kind not in ("wifi", "802-11-wireless", "ethernet", "802-3-ethernet"):
+                continue
+            result.append({"uuid":uid,"kind":"wifi" if kind in ("wifi","802-11-wireless") else "ethernet",
+                           "device":device,"name":name,"camera": "DIRECT-" in name.upper()})
+        return result
+
+    def vpn_status(self):
+        if self.manual_network:
+            return {"state":"manual","server":"","detail":"Use your OS VPN app."}
+        try:
+            text = self.runner(["nordvpn","status"], 8)
+        except RuntimeError as exc:
+            return {"state":"unavailable","server":"","detail":str(exc)}
+        status = re.search(r"^Status:\s*(.+)$",text,re.M|re.I)
+        hostname = re.search(r"^Hostname:\s*([A-Za-z0-9.-]+)\s*$",text,re.M|re.I)
+        value = status.group(1).strip().lower() if status else "unknown"
+        return {"state":value,"server":hostname.group(1) if hostname else "","detail":""}
+
+    def remotes(self):
+        try:
+            names = self.runner(["rclone","listremotes"],10).splitlines()
+            return [n[:-1] for n in names if n.endswith(":") and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}",n[:-1])], ""
+        except Exception as exc:
+            return [], str(exc)
+
+    def setup_drive(self, name):
+        """Use rclone's installed OAuth client; never expose its token or log."""
+        name=self.remote_name(name)
+        if self.camera_active or self.get("recovery"):
+            raise RuntimeError("Finish the camera session and restore internet before connecting Drive.")
+        if not shutil.which("rclone") and self.real_commands:
+            raise RuntimeError("Install rclone first, then refresh setup.")
+        with self.cloud_lock:
+            if self.cloud_setup["state"]=="running":
+                raise RuntimeError("A Google Drive connection is already being set up.")
+            names,error=self.remotes()
+            if error:
+                raise RuntimeError("Cannot read existing rclone remotes. Check your rclone installation.")
+            if name.casefold() in {n.casefold() for n in names}:
+                raise ValueError("That remote already exists. Select it, or choose a different name.")
+            self.cloud_setup={"state":"running","remote":name,"message":"Waiting for Google sign-in in your browser."}
+            def authenticate():
+                try:
+                    # config create takes default responses; local OAuth opens a browser.
+                    # Do not return config output: it can contain sensitive access tokens.
+                    if self.real_commands:
+                        result=subprocess.run(["rclone","config","create",name,"drive","scope","drive.file","config_is_local","true"],
+                                              stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+                        if result.returncode:
+                            raise RuntimeError("Google authorization did not complete.")
+                    else:
+                        self.runner(["rclone","config","create",name,"drive","scope","drive.file","config_is_local","true"],600)
+                    self.runner(["rclone","lsd",name+":","--max-depth","1"],45)
+                    self.cloud_setup={"state":"ready","remote":name,"message":"Google Drive connected. Select it as your cloud destination."}
+                except Exception:
+                    self.cloud_setup={"state":"failed","remote":name,"message":"Could not verify Google Drive. Check the browser, network and rclone configuration; an incomplete remote may exist. Use a different name or repair it with rclone config."}
+            threading.Thread(target=authenticate,daemon=True,name="drive-oauth").start()
+        return dict(self.cloud_setup)
+
+    def test_remote(self,name):
+        name=self.remote_name(name)
+        if self.camera_active or self.get("recovery"):
+            raise RuntimeError("Restore internet first.")
+        names,error=self.remotes()
+        if error or name not in names:
+            raise ValueError("Choose an existing rclone remote.")
+        try:
+            self.runner(["rclone","lsd",name+":","--max-depth","1"],45)
+        except Exception:
+            raise RuntimeError("Remote access test failed. Check its authorization and internet connection.")
+        return {"message":"Remote is reachable. No files were uploaded."}
+
+    def switch(self, uid):
+        self.profile_id(uid)
+        if not uid:
+            raise ValueError("Select a Wi-Fi profile first.")
+        self.runner(["nmcli","--wait","35","connection","up","uuid",uid],45)
+        if uid not in {p["uuid"] for p in self.profiles(True)}:
+            raise RuntimeError("NetworkManager did not confirm the selected profile.")
+
+    def prepare(self, airmtp=False):
+        with self.lock:
+            cfg = self.settings()
+            if self.get("recovery"):
+                # Refreshing the current camera must not replace the original
+                # pre-camera recovery point.
+                if not self.camera_active or bool(self.get("recovery").get("airmtp")) != airmtp:
+                    raise RuntimeError("An interrupted network session needs recovery first. Click Restore internet.")
+                return
+            if self.manual_network:
+                self.put("recovery",{"manual":True,"airmtp":airmtp})
+                self.camera_active=True
+                self.message="Manual network session. Uploads are blocked until internet is confirmed."
+                return
+            active = []
+            saved = []
+            if cfg["manage_wifi"]:
+                saved = self.profiles()
+                active = self.profiles(True)
+            elif cfg["manage_vpn"] or cfg["queue_uploads"]:
+                try:
+                    active = self.profiles(True)
+                except Exception:
+                    pass
+            previous = next((x["uuid"] for x in active if x["kind"]=="wifi" and not x["camera"] and x["uuid"]!=cfg["camera_uuid"]), "")
+            target = cfg["internet_uuid"] or previous
+            if not target:
+                target = next((x["uuid"] for x in active if x["kind"]=="ethernet" and not x["camera"]), "")
+            camera = "" if airmtp else cfg["camera_uuid"]
+            if airmtp and cfg["manage_wifi"] and not target:
+                raise RuntimeError("Connect to the same normal Wi-Fi as the camera, or choose its saved internet profile.")
+            if not airmtp and cfg["manage_wifi"] and not camera:
+                current = [p for p in active if p["kind"]=="wifi" and p["camera"]]
+                candidates = current or [p for p in saved if p["kind"]=="wifi" and p["camera"]]
+                if len(candidates) == 1:
+                    camera = candidates[0]["uuid"]
+                else:
+                    raise RuntimeError("Select your saved Sony DIRECT Wi-Fi profile. Join it manually once to save its password.")
+            if camera and target == camera:
+                raise RuntimeError("Internet profile cannot be the selected camera network.")
+            if not airmtp and cfg["manage_wifi"] and camera not in {x["uuid"] for x in saved if x["kind"]=="wifi"}:
+                raise RuntimeError("Camera profile is not a saved Wi-Fi connection.")
+            if cfg["manage_wifi"] and target and target not in {x["uuid"] for x in saved if not x["camera"]}:
+                raise RuntimeError("Choose a saved non-camera internet profile.")
+            vpn = self.vpn_status() if cfg["manage_vpn"] else {"state":"unmanaged","server":""}
+            if cfg["manage_vpn"] and vpn["state"] not in ("connected","disconnected","unavailable"):
+                raise RuntimeError("Cannot safely determine NordVPN state. Wait for NordVPN or turn off automatic VPN management.")
+            if cfg["manage_vpn"] and vpn["state"]=="unavailable" and shutil.which("nordvpn"):
+                raise RuntimeError("NordVPN status is unavailable. Check its daemon or turn off automatic VPN management.")
+            if (vpn["state"]=="connected" or cfg["restore_after"] or cfg["queue_uploads"]) and not target and cfg["manage_wifi"]:
+                raise RuntimeError("Choose your preferred saved internet Wi-Fi profile before starting an automatic camera session.")
+            snapshot = {"internet_uuid":target,"previous_wifi":previous,"camera_uuid":camera,
+                        "vpn_was_connected":vpn["state"]=="connected","vpn_server":vpn["server"],
+                        "vpn_changed":False,"wifi_changed":False,"airmtp":airmtp}
+            # Save recovery information before touching the system.
+            self.put("recovery",snapshot)
+            if target:
+                cfg["internet_uuid"] = target
+            if camera:
+                cfg["camera_uuid"] = camera
+            if vpn["state"]=="connected":
+                cfg["vpn_required"] = True
+            self.put("preferences",cfg)
+            try:
+                if vpn["state"]=="connected":
+                    snapshot["vpn_changed"]=True
+                    self.put("recovery",snapshot)
+                    self.runner(["nordvpn","disconnect"],30)
+                    if self.vpn_status()["state"]!="disconnected":
+                        raise RuntimeError("NordVPN did not confirm disconnection.")
+                transfer_network = target if airmtp else camera
+                if cfg["manage_wifi"] and transfer_network not in {x["uuid"] for x in active}:
+                    snapshot["wifi_changed"]=True
+                    self.put("recovery",snapshot)
+                    self.switch(transfer_network)
+                if cfg["manage_vpn"] and vpn["state"]=="connected" and self.vpn_status()["state"]=="connected":
+                    # Network changes can retrigger NordVPN auto-connect.
+                    self.runner(["nordvpn","disconnect"],30)
+                    if self.vpn_status()["state"]!="disconnected":
+                        raise RuntimeError("NordVPN reconnected after the Wi-Fi switch. Check its auto-connect settings.")
+                self.camera_active=True
+            except Exception as exc:
+                try:
+                    self.restore()
+                except Exception as restore_error:
+                    raise RuntimeError(f"{exc}; restoration also needs attention: {restore_error}") from exc
+                raise
+
+    def restore(self, internet_override="", confirmed=False):
+        with self.lock:
+            cfg=self.settings()
+            rec=self.get("recovery")
+            if self.manual_network:
+                if not confirmed and not (rec and rec.get("airmtp")):
+                    self.camera_active=False
+                    raise RuntimeError("Reconnect your normal Wi-Fi and VPN manually, then click Confirm internet restored.")
+                self.camera_active=False
+                self.put("recovery",None)
+                self.message="Normal internet connection confirmed. Cloud queue can continue."
+                self.wake.set()
+                return {"message":self.message,"settings":cfg}
+            target=self.profile_id(internet_override) if internet_override else (rec or {}).get("internet_uuid") or cfg["internet_uuid"]
+            # A manual restore without a managed session is allowed only with an
+            # explicit or previously configured internet profile.
+            self.camera_active=False
+            if target:
+                candidates=self.profiles()
+                valid=next((x for x in candidates if x["uuid"]==target and not x["camera"]),None)
+                if not valid or target==(rec or {}).get("camera_uuid") or target==cfg["camera_uuid"]:
+                    raise RuntimeError("Select a saved internet profile, not the camera.")
+                if target not in {x["uuid"] for x in self.profiles(True)}:
+                    self.switch(target)
+                cfg["internet_uuid"]=target
+                self.put("preferences",cfg)
+            else:
+                # Do not guess which network the user wants after a camera session.
+                active=self.profiles(True)
+                if any(x["camera"] or (rec and x["uuid"]==rec.get("camera_uuid")) for x in active):
+                    raise RuntimeError("Choose your previous internet Wi-Fi and click Restore internet.")
+                if not active:
+                    raise RuntimeError("No active internet profile; reconnect manually then retry.")
+            if rec and rec.get("vpn_was_connected"):
+                status=self.vpn_status()
+                if status["state"]!="connected":
+                    args=["nordvpn","connect"]
+                    server=rec.get("vpn_server","")
+                    if re.fullmatch(r"[A-Za-z0-9.-]+\.nordvpn\.com",server):
+                        args.append(server.removesuffix(".nordvpn.com"))
+                    self.runner(args,60)
+                if self.vpn_status()["state"]!="connected":
+                    raise RuntimeError("Internet Wi-Fi restored, but NordVPN is not connected. Retry Restore internet.")
+            self.put("recovery",None)
+            self.message="Internet profile restored. Cloud queue can continue when authorised."
+            self.wake.set()
+            return {"message":self.message,"settings":self.settings()}
+
+    @staticmethod
+    def hashes(path):
+        sha=hashlib.sha256(); md5=hashlib.md5(usedforsecurity=False); size=0
+        with path.open("rb") as f:
+            while True:
+                b=f.read(1024*1024)
+                if not b:
+                    break
+                size+=len(b);sha.update(b);md5.update(b)
+        return sha.hexdigest(),md5.hexdigest(),size
+
+    def safe_photo(self, relative):
+        path=(self.output / relative).resolve()
+        if not path.is_relative_to(self.output) or not path.is_file() or path.suffix.lower() not in MEDIA_EXTENSIONS or STAGING_NAME in path.relative_to(self.output).parts:
+            raise ValueError("Only saved media outside the AirMTP inbox can be queued.")
+        return path
+
+    def enqueue(self, relative, cfg=None):
+        cfg=cfg or self.settings()
+        remote=self.remote_name(cfg["remote"])
+        folder=self.remote_folder(cfg["remote_folder"])
+        path=self.safe_photo(relative)
+        relative=str(path.relative_to(self.output))
+        sha,md5,size=self.hashes(path)
+        dest=folder+"/"+Path(relative).as_posix()
+        with self.db() as db:
+            cursor=db.execute("INSERT OR IGNORE INTO jobs(path,sha256,md5,bytes,remote,dest,updated) VALUES(?,?,?,?,?,?,?)",
+                              (relative,sha,md5,size,remote,dest,time.time()))
+            inserted=cursor.rowcount>0
+        self.wake.set()
+        return inserted
+
+    def enqueue_existing(self):
+        cfg=self.settings()
+        count=0;errors=[]
+        # Explicit user action only: existing JPEGs beneath the chosen output.
+        for path in self.output.rglob("*"):
+            if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS and STAGING_NAME not in path.relative_to(self.output).parts and not path.is_symlink():
+                try:
+                    count+=self.enqueue(str(path.relative_to(self.output)),cfg)
+                except Exception as exc:
+                    errors.append(str(exc))
+        return {"queued":count,"errors":errors[:10]}
+
+    def summary(self, status="all", query="", offset=0):
+        if status not in ("all","pending","uploading","uploaded","failed"):
+            raise ValueError("Invalid upload status.")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Invalid page.")
+        query=str(query)[:200]
+        where="WHERE instr(lower(path || ' ' || dest),lower(?))>0"
+        params=[query]
+        if status!="all":
+            where+=" AND status=?";params.append(status)
+        with self.db() as db:
+            stats={r["status"]:{"count":r["n"],"bytes":r["size"]} for r in db.execute("SELECT status,count(*) AS n,coalesce(sum(bytes),0) AS size FROM jobs GROUP BY status")}
+            counts={k:v["count"] for k,v in stats.items()}
+            total=db.execute("SELECT count(*) FROM jobs "+where,params).fetchone()[0]
+            jobs=[dict(r) for r in db.execute("SELECT id,path,remote,dest,status,bytes,attempts,error,verification FROM jobs "+where+" ORDER BY CASE status WHEN 'uploading' THEN 0 WHEN 'failed' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,id DESC LIMIT 50 OFFSET ?",params+[offset])]
+        return {"counts":counts,"stats":stats,"total":total,"offset":offset,"paused":bool(self.get("upload_paused",False)),"jobs":jobs,"progress":dict(self.progress),"message":self.message,
+                "settings":self.settings(),"recovery":self.get("recovery"),"camera_active":self.camera_active,
+                "manual_network":self.manual_network,"cloud_setup":dict(self.cloud_setup)}
+
+    def set_paused(self, paused):
+        if type(paused) is not bool:
+            raise ValueError("Invalid pause state.")
+        self.put("upload_paused", paused)
+        if not paused:
+            self.manual_upload=True
+        self.wake.set()
+        return self.summary()
+
+    def job_action(self, job_id, action):
+        if type(job_id) is not int or job_id < 1:
+            raise ValueError("Invalid upload job.")
+        with self.db() as db:
+            if action == "retry":
+                result = db.execute("UPDATE jobs SET status='pending',error='',updated=? WHERE id=? AND status='failed'", (time.time(),job_id))
+            elif action == "remove":
+                result = db.execute("DELETE FROM jobs WHERE id=? AND status IN ('pending','failed')", (job_id,))
+            else:
+                raise ValueError("Invalid job action.")
+            if result.rowcount != 1:
+                raise ValueError("The job is no longer eligible for this action.")
+        self.wake.set()
+        return self.summary()
+
+    def local_media(self, query="", offset=0):
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Invalid page.")
+        query = str(query).casefold()[:200]
+        files = []
+        for path in self.output.rglob("*"):
+            rel = path.relative_to(self.output)
+            if STAGING_NAME in rel.parts or path.is_symlink() or path.suffix.lower() not in MEDIA_EXTENSIONS or query not in str(rel).casefold():
+                continue
+            try:
+                safe = self.safe_photo(str(rel))
+                st = safe.stat()
+                files.append({"path":str(rel),"bytes":st.st_size,"media":media_type(path.name),"modified":st.st_mtime})
+            except (OSError, ValueError):
+                continue
+        files.sort(key=lambda f:(-f["modified"],f["path"]))
+        return {"files":files[offset:offset+100],"total":len(files),"offset":offset}
+
+    def system_status(self):
+        data=self.summary()
+        try:
+            data["profiles"]=self.profiles()
+            data["active"]=self.profiles(True)
+            data["network_error"]=""
+        except Exception as exc:
+            data["profiles"]=[];data["active"]=[];data["network_error"]=str(exc)
+        data["vpn"]=self.vpn_status()
+        data["remotes"],data["rclone_error"]=self.remotes()
+        data["platform"]=sys.platform
+        data["rclone_installed"]=bool(shutil.which("rclone")) or not self.real_commands
+        return data
+
+    def can_upload(self):
+        if self.camera_active or self.get("recovery"):
+            return False,"Finish the camera session and restore internet before uploading."
+        cfg=self.settings()
+        if self.manual_network:
+            return True,""
+        try:
+            active=self.profiles(True)
+        except Exception as exc:
+            return False,str(exc)
+        if any(p["camera"] or p["uuid"]==cfg["camera_uuid"] for p in active):
+            return False,"Camera Wi-Fi is still active."
+        if not cfg["internet_uuid"] or cfg["internet_uuid"] not in {p["uuid"] for p in active}:
+            return False,"Set and connect to your preferred internet profile."
+        if cfg["vpn_required"] and self.vpn_status()["state"]!="connected":
+            return False,"NordVPN was connected before the camera session; reconnect it before uploading."
+        return True,""
+
+    def retry(self):
+        with self.db() as db:
+            db.execute("UPDATE jobs SET status='pending',error='',updated=? WHERE status='failed'",(time.time(),))
+        self.put("upload_paused",False)
+        self.manual_upload=True
+        self.wake.set()
+
+    def copy_with_progress(self, args):
+        if not self.real_commands:
+            return self.runner(args,600)
+        args += ["--stats","1s","--stats-log-level","NOTICE","--use-json-log","--log-level","NOTICE"]
+        stream=queue.Queue(maxsize=256)
+        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,
+                              env={**os.environ,"LC_ALL":"C"},bufsize=1)
+        def read():
+            try:
+                for line in proc.stdout:
+                    try: stream.put_nowait(line)
+                    except queue.Full: pass
+            finally:
+                try: stream.put_nowait(None)
+                except queue.Full: pass
+        threading.Thread(target=read,daemon=True).start()
+        start=time.monotonic(); last=""
+        try:
+            while proc.poll() is None or not stream.empty():
+                if self.stop_event.is_set() or time.monotonic()-start>6*3600:
+                    proc.terminate()
+                    try:proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:proc.kill();proc.wait()
+                    if self.stop_event.is_set():raise InterruptedError("Upload interrupted; local copy retained.")
+                    raise RuntimeError("Cloud upload timed out; retry when internet is stable.")
+                try: line=stream.get(timeout=.25)
+                except queue.Empty:continue
+                if not line:continue
+                try:
+                    log=json.loads(line)
+                    stats=log.get("stats") or {}
+                    if stats:
+                        self.progress.update({"sent":int_or(stats.get("bytes")),"speed":stats.get("speed") or 0})
+                    last=str(log.get("msg") or last)[-600:]
+                except ValueError:last=line.strip()[-600:]
+            if proc.wait()!=0:
+                raise RuntimeError("rclone upload failed: "+(last or "check the authorised remote and network."))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+
+    def upload_job(self, job):
+        path=self.safe_photo(job["path"])
+        sha,md5,size=self.hashes(path)
+        if (sha,md5,size)!=(job["sha256"],job["md5"],job["bytes"]):
+            raise RuntimeError("Local file changed since it was queued. No upload performed.")
+        remote=self.remote_name(job["remote"])
+        dest=remote+":"+job["dest"]
+        self.progress={"file":job["path"],"bytes":size}
+        # Immutable copy: never overwrite a conflicting cloud object, never
+        # delete local or remote data. Rclone performs its own checksum checks.
+        self.copy_with_progress(["rclone","copyto",str(path),dest,"--immutable","--checksum","--retries","3",
+                     "--low-level-retries","5","--contimeout","15s","--timeout","90s"])
+        info=json.loads(self.runner(["rclone","lsjson",dest,"--stat","--hash"],60))
+        if not isinstance(info,dict) or info.get("IsDir") or info.get("Size")!=size:
+            raise RuntimeError("Cloud object size verification failed.")
+        hashes=info.get("Hashes") or {}
+        remote_md5=next((str(v).lower() for k,v in hashes.items() if k.lower()=="md5"),"")
+        if remote_md5 and remote_md5!=md5:
+            raise RuntimeError("Cloud MD5 verification failed.")
+        return "MD5 verified" if remote_md5 else "Size verified (remote MD5 unavailable)"
+
+    def process_one(self):
+        with self.lock:
+            if self.get("upload_paused",False) or not(self.settings()["auto_upload"] or self.manual_upload) or self.stop_event.is_set():
+                return False
+            with self.db() as db:
+                job=db.execute("SELECT * FROM jobs WHERE status='pending' ORDER BY id LIMIT 1").fetchone()
+            if not job:
+                self.manual_upload=False
+                return False
+            allowed,reason=self.can_upload()
+            if not allowed:
+                self.message=reason
+                return False
+            with self.db() as db:
+                claimed=db.execute("UPDATE jobs SET status='uploading', attempts=attempts+1, error='', updated=? WHERE id=? AND status='pending'",(time.time(),job["id"]))
+                if claimed.rowcount!=1:
+                    return True
+            try:
+                self.message="Uploading "+job["path"]
+                verified=self.upload_job(job)
+                with self.db() as db:
+                    db.execute("UPDATE jobs SET status='uploaded',verification=?,updated=? WHERE id=?",(verified,time.time(),job["id"]))
+                self.message="Uploaded: "+job["path"]
+            except Exception as exc:
+                status="pending" if isinstance(exc,InterruptedError) else "failed"
+                with self.db() as db:
+                    db.execute("UPDATE jobs SET status=?,error=?,updated=? WHERE id=?",(status,str(exc)[-800:],time.time(),job["id"]))
+                self.message="Upload failed; local copy kept. Retry when ready."
+            finally:
+                self.progress={}
+            return True
+
+    def worker(self):
+        while not self.stop_event.is_set():
+            try:
+                if self.process_one():
+                    continue
+            except Exception as exc:
+                self.message="Upload queue: "+str(exc)
+            self.wake.wait(10)
+            self.wake.clear()
+
+    def start(self):
+        if self.thread is None:
+            self.thread=threading.Thread(target=self.worker,daemon=True,name="sony-cloud-queue")
+            self.thread.start()
+
+    def shutdown(self):
+        self.stop_event.set()
+        self.wake.set()
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=8)
+        if self.get("recovery"):
+            try:
+                self.restore()
+                print("Internet/VPN restoration complete.",flush=True)
+            except Exception as exc:
+                print("Automatic restoration needs attention: "+str(exc)+". Restart and use Restore internet.",flush=True)
+        if self.instance_lock is not None and not (self.thread and self.thread.is_alive()):
+            self.instance_lock.close()
+
+
+class State:
+    def __init__(self, output, address, port):
+        self.output = output
+        self.address = address
+        self.port = port
+        self.camera = None
+        self.lock = threading.Lock()
+        self.history_file = output / ".sony-picker-history.json"
+        self.history = {}
+        self.history_warning = ""
+        self.load_history()
+        self._workflow = None
+        self._workflow_init_lock = threading.Lock()
+
+    @property
+    def workflow(self):
+        with self._workflow_init_lock:
+            if self._workflow is None:
+                self._workflow = Workflow(self.output)
+                self._workflow.start()
+            return self._workflow
+
+    def load_history(self):
+        self.history = {}
+        self.history_warning = ""
+        try:
+            if self.history_file.is_symlink():
+                raise ValueError("History file is a symbolic link.")
+            with self.history_file.open(encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("photos"), dict):
+                raise ValueError("Unrecognised history format.")
+            self.history = data["photos"]
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            self.history_warning = f"Import history could not be read; existing history was left unchanged ({exc})."
+
+    def record_save(self, photo, path):
+        if self.history_warning:
+            return self.history_warning
+        key = photo_key(photo)
+        self.history[key] = {"path": str(path.relative_to(self.output)), "bytes": path.stat().st_size}
+        temp = None
+        try:
+            if self.history_file.is_symlink():
+                raise ValueError("History file is a symbolic link.")
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.output,
+                                             prefix=".sony-history-", delete=False) as handle:
+                temp = Path(handle.name)
+                json.dump({"version": 1, "photos": self.history}, handle, ensure_ascii=False)
+            os.replace(temp, self.history_file)
+            return ""
+        except (OSError, ValueError) as exc:
+            return f"Photo saved, but import history could not be updated ({exc})."
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+    def local_file_matches(self, path, size):
+        try:
+            return bool(size and path.resolve().is_relative_to(self.output) and path.is_file()
+                        and path.stat().st_size == size)
+        except (OSError, ValueError, RuntimeError):
+            return False
+
+    def import_status(self, photo):
+        entry = self.history.get(photo_key(photo))
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str) and self.local_file_matches(
+            self.output / entry["path"], int_or(entry.get("bytes"))
+        ):
+            return "saved"
+        day = capture_day(photo["date"]) or "Unknown-date"
+        candidates = (self.output / photo["name"], self.output / day / photo["name"])
+        # Older picker versions did not write a history file. A filename and
+        # advertised size match is useful but is not proof of identical bytes.
+        if any(self.local_file_matches(path, photo["size"]) for path in candidates):
+            return "match"
+        return "new"
+
+    def connect(self, address):
+        candidates = [private_address(address)] if address else [private_address(self.address)] if self.address else camera_addresses()
+        errors = []
+        for ip in candidates:
+            try:
+                camera = Camera(private_address(ip), self.port)
+                with camera.lock:
+                    camera.catalogue()
+                self.load_history()
+                self.camera = camera
+                return {"address": ip, "folder": str(self.output), "warning": self.history_warning, "photos": [
+                    {"id": i, "day": capture_day(p["date"]), "import_status": self.import_status(p),
+                     **{k: p[k] for k in ("name", "date", "quality", "size")}}
+                    for i,p in enumerate(camera.photos)]}
+            except Exception as exc:
+                errors.append(f"{ip}: {exc}")
+        self.camera = None
+        raise RuntimeError("Cannot browse the camera. Join DIRECT Wi-Fi, choose Select on Smartphone (not camera selection), close Sony's mobile app and stop the old transfer script. Check local network access in your VPN.\n\n" + "\n".join(errors))
+
+    def managed_connect(self, address, preferences):
+        flow = self.workflow
+        with flow.lock:
+            flow.configure(preferences)
+            flow.prepare()
+            try:
+                return self.connect(address)
+            except Exception as exc:
+                if flow.settings()["restore_after"]:
+                    try:
+                        flow.restore()
+                    except Exception as restore_error:
+                        raise RuntimeError(f"{exc}\nRestore internet: {restore_error}") from exc
+                raise
+
+    def airmtp_connect(self, config, preferences, browse=False):
+        adapter = AirMTP(self.output)
+        self.camera = None
+        if not browse:
+            script = adapter.script(str(config.get("path", "")))
+            args = adapter.options(config)
+            flow = self.workflow
+            with flow.lock:
+                flow.configure(preferences)
+                flow.prepare(airmtp=True)
+                try:
+                    adapter.ingest(script, args, flow)
+                except Exception as exc:
+                    if flow.settings()["restore_after"]:
+                        try:
+                            flow.restore()
+                        except Exception as restore_error:
+                            raise RuntimeError(f"{exc}\nRestore internet: {restore_error}") from exc
+                    raise
+                else:
+                    # One AirMTP session ends at batch completion. Restore
+                    # the user's network/VPN before browsing local originals.
+                    if flow.settings()["restore_after"]:
+                        flow.restore()
+        adapter.catalogue()
+        self.load_history()
+        self.camera = adapter
+        return {"address": "Local AirMTP inbox", "folder": str(self.output),
+                "warning": self.history_warning, "mode": "airmtp", "photos": [
+                    {"id": i, "day": capture_day(p["date"]), "import_status": self.import_status(p),
+                     **{k: p[k] for k in ("name", "date", "quality", "size", "media", "previewable")}}
+                    for i,p in enumerate(adapter.photos)]}
+
+    def save(self, i, date_folders=False, queue_upload=False):
+        camera = self.camera
+        if camera is None or type(i) is not int or not 0 <= i < len(camera.photos):
+            raise ValueError("Invalid photo selection.")
+        if type(date_folders) is not bool or type(queue_upload) is not bool:
+            raise ValueError("Invalid download setting.")
+        photo = camera.photos[i]
+        target = self.output / (capture_day(photo["date"]) or "Unknown-date") if date_folders else self.output
+        if not target.resolve().is_relative_to(self.output):
+            raise ValueError("Destination would be outside the chosen output directory.")
+        name = camera.download(photo, target)
+        path = target / name
+        warning = self.record_save(photo, path)
+        relative = str(path.relative_to(self.output))
+        queued = False
+        if queue_upload:
+            try:
+                flow = self.workflow
+                cfg = flow.settings()
+                if not cfg["queue_uploads"]:
+                    raise RuntimeError("Cloud backup is not enabled.")
+                queued = flow.enqueue(relative, cfg)
+            except Exception as exc:
+                warning = (warning + " " if warning else "") + f"Local file saved; could not queue cloud backup: {exc}"
+        return {"saved": relative, "bytes": path.stat().st_size, "warning": warning, "queued": queued}
+
+class Handler(BaseHTTPRequestHandler):
+    def valid(self):
+        if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}",):
+            return False
+        return self.path.startswith(self.server.prefix)
+
+    def reply(self, body, mime, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json_reply(self, data, status=200):
+        self.reply(json.dumps(data).encode(), "application/json", status)
+
+    def do_GET(self):
+        if not self.valid():
+            self.send_error(404)
+            return
+        tail = urllib.parse.urlsplit(self.path).path[len(self.server.prefix):]
+        if not tail:
+            self.reply(PAGE.encode(), "text/html; charset=utf-8")
+            return
+        match = re.fullmatch(r"photo/(\d+)/(thumb|preview|full)", tail)
+        if not match:
+            self.send_error(404)
+            return
+        camera = self.server.state.camera
+        try:
+            if camera is None:
+                raise RuntimeError("Not connected.")
+            photo = camera.photos[int(match[1])]
+            kind = match[2]
+            if isinstance(camera, AirMTP):
+                self.reply(camera.preview(photo), "image/jpeg")
+                return
+            # Cache small thumbnails in memory for responsive filter/sort
+            # changes without repeatedly querying the camera over Wi-Fi.
+            with camera.lock:
+                key = photo[kind]
+                data = camera.thumbnail_cache.get(key) if kind == "thumb" else None
+                if data is not None:
+                    camera.thumbnail_cache.move_to_end(key)
+                else:
+                    with camera.request(key, timeout=18) as response:
+                        data = response.read(32*1024*1024+1)
+                    if len(data) > 32*1024*1024 or not data.startswith(b"\xff\xd8"):
+                        raise ValueError("Invalid JPEG or preview too large.")
+                    if kind == "thumb" and len(data) <= 1024*1024:
+                        camera.thumbnail_cache[key] = data
+                        camera.thumbnail_bytes += len(data)
+                        while camera.thumbnail_bytes > 48*1024*1024 or len(camera.thumbnail_cache) > 1600:
+                            _, evicted = camera.thumbnail_cache.popitem(last=False)
+                            camera.thumbnail_bytes -= len(evicted)
+            self.reply(data, "image/jpeg")
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            self.json_reply({"error": str(exc)}, 502)
+
+    def do_POST(self):
+        if not self.valid() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
+            self.send_error(403)
+            return
+        try:
+            length = int_or(self.headers.get("Content-Length"))
+            if not 0 < length < 4096:
+                raise ValueError("Invalid request.")
+            body = json.loads(self.rfile.read(length))
+            state = self.server.state
+            tail = self.path[len(self.server.prefix):]
+            if tail == "workflow-status":
+                self.json_reply(state.workflow.summary(body.get("status","all"),body.get("query",""),body.get("offset",0)))
+                return
+            if tail == "upload-pause":
+                self.json_reply(state.workflow.set_paused(body.get("paused")))
+                return
+            if tail == "job-action":
+                self.json_reply(state.workflow.job_action(body.get("id"),body.get("action")))
+                return
+            if tail == "local-media":
+                self.json_reply(state.workflow.local_media(body.get("query",""),body.get("offset",0)))
+                return
+            if tail == "queue-local":
+                relative=body.get("path")
+                if not isinstance(relative,str):
+                    raise ValueError("Invalid file path.")
+                self.json_reply({"queued":state.workflow.enqueue(relative)})
+                return
+            if tail == "setup-drive":
+                self.json_reply(state.workflow.setup_drive(str(body.get("name","SonyDrive"))))
+                return
+            if tail == "test-remote":
+                self.json_reply(state.workflow.test_remote(str(body.get("remote",""))))
+                return
+            if tail == "system-status":
+                self.json_reply(state.workflow.system_status())
+                return
+            with state.lock:
+                if tail == "connect":
+                    if body.get("mode") in ("airmtp", "inbox"):
+                        result = state.airmtp_connect(body.get("airmtp", {}), body.get("preferences", {}), browse=body["mode"]=="inbox")
+                    elif "preferences" in body:
+                        result = state.managed_connect(str(body.get("address", "")), body["preferences"])
+                    else:
+                        result = state.connect(str(body.get("address", "")))
+                elif tail == "save":
+                    result = state.save(body.get("id"), body.get("date_folders", False), body.get("queue_upload", False))
+                elif tail == "configure":
+                    result = state.workflow.configure(body.get("preferences", {}))
+                elif tail == "restore":
+                    result = state.workflow.restore(str(body.get("internet_uuid", "")),confirmed=body.get("confirmed") is True)
+                elif tail == "retry-uploads":
+                    state.workflow.retry()
+                    result = state.workflow.summary()
+                elif tail == "queue-existing":
+                    result = state.workflow.enqueue_existing()
+                else:
+                    self.send_error(404)
+                    return
+            self.json_reply(result)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            self.json_reply({"error": str(exc)}, 400)
+
+    def log_message(self, fmt, *args):
+        # Don't print session token or image URLs.
+        pass
+
+def main():
+    parser = argparse.ArgumentParser(description="Browse Sony JPEGs or import original media through AirMTP.")
+    parser.add_argument("--address", default="", help="Camera IPv4 address; default auto-detect.")
+    parser.add_argument("--port", type=int, default=64321, help="Camera SOAP port.")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if args.address:
+        private_address(args.address)
+    state = State(args.output.expanduser().resolve(), args.address, args.port)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.state = state
+    server.prefix = "/" + secrets.token_urlsafe(24) + "/"
+    url = f"http://127.0.0.1:{server.server_port}{server.prefix}"
+    print(f"Open this address in your laptop browser:\n{url}\nKeep this terminal open. Ctrl+C to exit.", flush=True)
+    if not args.no_browser:
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+    def terminate(signum,frame):
+        raise KeyboardInterrupt()
+    signal.signal(signal.SIGTERM,terminate)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        if state._workflow is not None:
+            state._workflow.shutdown()
+
+if __name__ == "__main__":
+    main()
