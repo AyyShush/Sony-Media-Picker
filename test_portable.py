@@ -135,6 +135,16 @@ with tempfile.TemporaryDirectory() as tmp:
             assert url and url in out and "Reusing" in out, (out, err)
             with app.OPENER.open(url, timeout=3) as response:
                 assert response.status == 200
+            # Exercise the real authenticated HTTP endpoint, not only the
+            # direct Workflow method, before testing restart persistence.
+            origin = url.split("/", 3)[0] + "//" + url.split("/", 3)[2]
+            request = app.urllib.request.Request(url+"mode-setups", data=json.dumps({
+                "action":"save-and-apply","mode":"inbox","values":{"ui":{"mode":"inbox"},"queue_uploads":False}
+            }).encode(), headers={"Origin":origin,"Content-Type":"application/json"})
+            with app.OPENER.open(request, timeout=3) as response:
+                result=json.load(response)
+            assert result["settings"]["ui"]["mode"]=="inbox"
+            assert result["setups"]["inbox"]["queue_uploads"] is False
             flow = app.Workflow(root, CloudRunner())
             flow.configure({"ui":{"theme":"light"}})
             assert media.read_bytes() == b"existing photo"
@@ -152,6 +162,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         break
                 assert restarted_url, "Restart must replace stale session"
                 assert app.Workflow(root, CloudRunner()).settings()["ui"]["theme"] == "light"
+                assert app.Workflow(root, CloudRunner()).mode_setups()["setups"]["inbox"]["ui"]["mode"]=="inbox"
                 assert media.read_bytes() == b"existing photo"
             finally:
                 stop_process(restarted)
@@ -162,3 +173,40 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         stop_process(first)
 print("PASS: simultaneous duplicate launch, valid session reuse, crash recovery, saved media and settings preserved.")
+
+# Saved mode setups are isolated, survive reopening, and don't edit named profiles.
+with tempfile.TemporaryDirectory() as tmp:
+    flow=app.Workflow(Path(tmp),CloudRunner())
+    jpeg={"ui":{"mode":"smartphone","range":"today"},"queue_uploads":True,"auto_upload":False,"remote":"gdrive","remote_folder":"Travel/JPEG"}
+    raw={"ui":{"mode":"airmtp","air_preset":"month","air_jpeg":False,"air_raw":True,"air_video":True},"queue_uploads":False,"remote_folder":"RAW"}
+    flow.transfer_profiles("save","Holiday",jpeg)
+    before=flow.settings()
+    flow.mode_setups("save","smartphone",jpeg)
+    assert flow.settings()==before
+    result=flow.mode_setups("save-and-apply","airmtp",raw)
+    assert result["settings"]["ui"]["mode"]=="airmtp"
+    assert result["settings"]["ui"]["setup_complete"]
+    assert not result["settings"]["queue_uploads"]
+    assert result["setups"]["smartphone"]["remote_folder"]=="Travel/JPEG"
+    assert result["setups"]["airmtp"]["ui"]["air_preset"]=="month"
+    reopened=app.Workflow(Path(tmp),CloudRunner())
+    assert reopened.mode_setups()["setups"]==result["setups"]
+    assert reopened.transfer_profiles()["profiles"]["Holiday"]["remote_folder"]=="Travel/JPEG"
+    unchanged=reopened.mode_setups()
+    prefs=reopened.settings()
+    for invalid in ({"ui":{"mode":"inbox"}},{"ui":{"mode":"airmtp","air_raw":False,"air_jpeg":False,"air_video":False,"air_other":False}},{"ui":{"mode":"airmtp"},"queue_uploads":True}):
+        try: reopened.mode_setups("save-and-apply","airmtp",invalid)
+        except ValueError: pass
+        else: raise AssertionError("Invalid mode preset was accepted")
+        assert reopened.mode_setups()==unchanged and reopened.settings()==prefs
+    reopened.camera_active=True
+    try: reopened.mode_setups("save-and-apply","smartphone",jpeg)
+    except RuntimeError: pass
+    else: raise AssertionError("A preset must not activate during camera use")
+    assert reopened.mode_setups()==unchanged and reopened.settings()==prefs
+    reopened.camera_active=False
+    changed=reopened.mode_setups("save-and-apply","smartphone",jpeg)
+    assert changed["settings"]["queue_uploads"] and not changed["settings"]["auto_upload"]
+    assert changed["settings"]["remote_folder"]=="Travel/JPEG"
+    assert changed["setups"]["airmtp"]==result["setups"]["airmtp"]
+print("PASS: independent mode setups, atomic activation, validation, persistence and active-transfer guard.")
