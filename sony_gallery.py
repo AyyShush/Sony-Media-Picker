@@ -371,9 +371,33 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 [hidden]{display:none!important}
 .top{flex-wrap:wrap}.library-nav{display:flex;gap:6px;flex-wrap:wrap}.library-nav button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .library-screen{max-width:1600px;margin:0 auto;padding:24px clamp(14px,4vw,48px) 70px}.library-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}.library-head h2{margin:0;font-size:30px}.library-head p{margin:6px 0;color:var(--soft);overflow-wrap:anywhere}.library-controls{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:20px 0 12px}.library-controls input[type=search]{flex:1;min-width:180px}.library-controls select{max-width:240px}.library-stats{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--soft);margin:12px 0}.library-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 20px}.library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile,200px),1fr));gap:12px}.library-card{position:relative;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}.library-card.selected{border-color:var(--accent)}.library-card button.library-open{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:4/3;border:0;border-radius:0;padding:0;overflow:hidden;background:#1c222d;color:#d0d8e5}.library-open img{width:100%;height:100%;object-fit:cover}.library-card .lib-check{position:absolute;top:8px;left:8px;width:20px;height:20px;accent-color:var(--accent)}.library-card .info{padding:10px}.library-card .meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.library-day{margin:24px 0 10px}.library-preview{width:min(1100px,95vw);max-width:95vw;padding:16px}.library-preview-stage{display:flex;align-items:center;justify-content:center;min-height:160px;height:min(64vh,620px);background:#111;border-radius:8px;margin:12px 0;color:white}.library-preview-stage img,.library-preview-stage video{max-width:100%;max-height:100%;object-fit:contain}.library-preview .queue-heading{flex-wrap:wrap}.library-preview a{color:var(--accent)}.profile-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}.profile-bar select,.profile-bar input{min-width:140px;flex:1}.library-status{white-space:pre-wrap;overflow-wrap:anywhere}.library-preview #libDetails{overflow-wrap:anywhere}.library-format{font-weight:700;font-size:24px}.library-screen .empty{margin-top:32px}.library-open:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+
+/* Transfer workspace: consistent surfaces, readable status and live telemetry. */
+:root{--bg:#10141b;--surface:#191f29;--line:#323c4b;--soft:#a8b4c4}
+.top{position:sticky;top:0;z-index:6;padding:13px 25px;box-shadow:0 5px 20px #0002}
+.brand h1{letter-spacing:-.55px}.brand p{display:none}.mark{border:1px solid var(--line)}
+.library-nav button{border-radius:8px;background:transparent}.library-nav button[aria-pressed=true]{background:var(--surface)}
+.workflow-card,.quick-start,.workflow,.tile{border-radius:14px}
+.transfer-monitor{max-width:1548px;margin:16px auto;padding:18px 22px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.transfer-monitor h2{font-size:20px;margin:0}.transfer-monitor p{margin:7px 0;color:var(--soft);overflow-wrap:anywhere}
+.transfer-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
+.transfer-metrics>div{padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+.transfer-metrics small{display:block;color:var(--soft);font-size:12px}
+.transfer-metrics b{display:block;font-size:21px;margin-top:5px;font-variant-numeric:tabular-nums}
+.transfer-monitor progress,.upload-transfer progress{width:100%;height:9px;accent-color:var(--accent)}
+.transfer-monitor pre{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;background:var(--bg);border:1px solid var(--line);padding:12px;border-radius:8px;color:var(--text)}
+.transfer-monitor details{margin-top:12px}.transfer-monitor summary{cursor:pointer}
+.upload-transfer{padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+#uploadOverall{margin:10px 0 5px}#uploadOverallText{font-size:13px;color:var(--soft)}
+@media(max-width:700px){.transfer-monitor{margin:10px 12px;padding:12px}.top{position:static}.transfer-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.transfer-metrics b{font-size:17px}}
 </style></head>
 <body>
 <header class="top"><div class="brand"><div class="mark" aria-hidden="true">&#9673;</div><div><h1>Sony Media Picker</h1><p>Wireless originals, JPEGs &amp; cloud backup</p></div></div><nav class="library-nav" aria-label="Main navigation"><button id="navLibrary" aria-pressed="true">Library</button><button id="navImport" aria-pressed="false">Import</button></nav><div class="connection"><div class="live"><span id="dot" class="dot"></span><span id="connectionState">Not connected</span></div><button id="showUploads" class="quiet">Uploads <span id="uploadBadge"></span></button><button id="showSettings" class="quiet">Settings</button></div></header>
+<section id="importMonitor" class="transfer-monitor" aria-label="Camera transfer activity" hidden>
+<div class="queue-heading"><div><h2>Camera transfer</h2><p id="importStage" role="status">Preparing camera…</p></div><div class="spacer"></div><button id="cancelImport">Cancel import</button><button id="dismissImport" hidden>Dismiss</button></div>
+<progress id="importBar" aria-label="Import activity"></progress>
+<div class="transfer-metrics"><div><small>Data received</small><b id="importBytes">0 B</b></div><div><small>Files detected</small><b id="importFiles">0</b></div><div><small>Current speed</small><b id="importSpeed">—</b></div><div><small>Elapsed time</small><b id="importElapsed">0s</b></div></div>
+<p id="importFile"></p><p id="importAdvice"></p><details id="importLogDetails"><summary>Live AirMTP output / diagnostics</summary><pre id="importLog">Waiting for AirMTP output…</pre></details></section>
 <section id="libraryScreen" class="library-screen">
 <div class="library-head"><div><h2>My library</h2><p id="libFolder">Saved media on this computer</p></div><div class="queue-heading"><button id="libRefresh">Refresh library</button><button id="libInbox">Originals inbox</button><button class="primary" id="libImport">Import media</button></div></div>
 <div class="library-stats" id="libStats" aria-live="polite">Loading local media…</div>
@@ -459,14 +483,14 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 <div id="workMessage" class="hint" role="status"></div>
 </div></details>
 <details id="uploadPanel" class="workflow"><summary><span>Upload queue</span><span id="queueSummary" class="workflow-pill">No uploads</span></summary><div class="workflow-body"><div class="workflow-queue" id="uploadCenter">
-<div class="queue-heading"><div><h3>Upload center</h3><p class="hint" id="queueDestination">Choose a cloud destination above.</p></div><div class="spacer"></div><button id="chooseLocal">Add local files</button><button id="retryUploads" class="primary">Start / retry uploads</button></div>
+<div class="queue-heading"><div><h3>Upload center</h3><p class="hint" id="queueDestination">Choose a cloud destination above.</p></div><div class="spacer"></div><button id="chooseLocal">Add local files</button><button id="retryUploads" class="primary">Start uploads / retry failed</button></div>
 <div class="upload-metrics">
 <div><span>Waiting</span><b id="pendingCount">0</b><small id="pendingBytes">0 B</small></div>
 <div><span>Uploading</span><b id="uploadingCount">0</b><small id="uploadingBytes">0 B</small></div>
 <div><span>Verified</span><b id="uploadedCount">0</b><small id="uploadedBytes">0 B</small></div>
 <div><span>Failed</span><b id="failedCount">0</b><small id="failedBytes">0 B</small></div>
 </div>
-<div class="upload-transfer"><div class="queue-heading"><b id="queueState">Ready</b><span class="spacer"></span><button id="pauseUploads">Pause after current</button></div><progress id="uploadBar" max="100" value="0"></progress><div id="queueProgress" class="hint" role="status"></div><div id="queueCounts" class="hint"></div></div>
+<div class="upload-transfer"><div class="queue-heading"><b id="queueState">Ready</b><span class="spacer"></span><button id="pauseUploads">Pause after current</button></div><progress id="uploadBar" max="100" value="0"></progress><div id="queueProgress" class="hint" role="status"></div><div id="queueCounts" class="hint"></div><progress id="uploadOverall" max="100" value="0" aria-label="Overall verified uploads"></progress><div id="uploadOverallText"></div></div>
 <div class="queue-heading upload-filters"><input id="jobSearch" type="search" placeholder="Search queue" aria-label="Search uploads"><select id="jobFilter" aria-label="Upload status"><option value="all">All statuses</option><option value="pending">Waiting</option><option value="uploading">Uploading</option><option value="uploaded">Verified</option><option value="failed">Failed</option></select><span class="spacer"></span><button id="queueExisting" class="quiet">Add all saved media</button></div>
 <div id="jobList" class="job-list"></div><div class="queue-heading"><button id="jobPrev">Previous</button><small id="jobPage" class="hint"></small><button id="jobNext">Next</button></div>
 </div>
@@ -526,7 +550,7 @@ function movePreview(step){const i=filtered.findIndex(p=>p.id===previewId);if(i>
 $('prev').onclick=()=>movePreview(-1);$('next').onclick=()=>movePreview(1);$('original').onclick=()=>{const p=photos.find(p=>p.id===previewId);if(p)showPreview(p,'full')};$('close').onclick=()=>$('modal').close();$('toggle').onclick=()=>pick(previewId,!picked.has(previewId));
 document.addEventListener('keydown',e=>{if(!$('modal').open)return;if(e.key==='ArrowLeft'){e.preventDefault();movePreview(-1)}else if(e.key==='ArrowRight'){e.preventDefault();movePreview(1)}else if(e.code==='Space'&&!e.repeat){e.preventDefault();pick(previewId,!picked.has(previewId))}});$('modal').addEventListener('close',()=>{ $('preview').removeAttribute('src');previewId=null});
 document.querySelectorAll('.date-option').forEach(b=>b.onclick=()=>{range=b.dataset.range;filterChanged()});for(const id of ['fromDate','toDate','savedFilter','group','sort'])$(id).onchange=filterChanged;$('search').oninput=filterChanged;$('tileSize').oninput=e=>document.documentElement.style.setProperty('--tile',e.target.value+'px');$('dateFolders').onchange=updateSelection;$('more').onclick=()=>{limit+=160;render()};$('all').onclick=()=>{filtered.forEach(p=>picked.add(p.id));selectionChanged()};$('unselect').onclick=()=>{filtered.forEach(p=>picked.delete(p.id));selectionChanged()};$('invert').onclick=()=>{filtered.forEach(p=>picked.has(p.id)?picked.delete(p.id):picked.add(p.id));selectionChanged()};$('clear').onclick=()=>{picked.clear();selectionChanged()};$('reset').onclick=()=>{$('mediaFilter').value='all';range='all';rangeDay='';$('fromDate').value='';$('toDate').value='';$('savedFilter').value='all';$('mediaFilter').value='all';$('search').value='';$('sort').value='newest';$('group').checked=true;filterChanged()};
-$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&!confirm('Import the chosen date and file types to the local inbox? You can select files individually after transfer.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;connected=false;photos=[];picked.clear();sequence++;limit=160;applyGalleryDefaults();$('search').value='';connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. Follow the transfer log in Uploads.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');$('workflowPanel').open=true}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
+$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&!confirm('Import the chosen date and file types to the local inbox? You can select files individually after transfer.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;if(mode==='airmtp'){importDismissed=false;renderImportActivity({active:true,stage:'Preparing network and AirMTP'});}$('connect').disabled=true;connected=false;photos=[];picked.clear();sequence++;limit=160;applyGalleryDefaults();$('search').value='';connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. See live activity above.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');if(mode==='airmtp')renderImportActivity({...(workStatus?.import_activity||{}),active:false,stage:'Import failed',error:e.message});$('workflowPanel').open=true}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
 $('address').addEventListener('keydown',e=>{if(e.key==='Enter'&&!busy)$('connect').click()});
 $('cancel').onclick=()=>{stop=true;$('cancel').disabled=true;$('cancel').textContent='Stopping…'};
 $('download').onclick=async()=>{if(busy)return;const rows=photos.filter(p=>picked.has(p.id));if($('queueUploads').checked&&!$('remoteProfile').value){$('workflowPanel').open=true;notice('Choose or connect a cloud destination, or choose This computer only.','error');return;}if(!rows.length)return;const outside=rows.filter(p=>!filtered.some(f=>f.id===p.id)).length;if(outside&&!confirm('Download all '+rows.length+' selected photos, including '+outside+' outside the current filter?'))return;busy=true;stop=false;updateSelection();const bar=$('progress');$('progressWrap').hidden=false;bar.max=rows.length;bar.value=0;$('progressText').textContent='0 / '+rows.length;$('cancel').hidden=false;$('cancel').disabled=false;$('cancel').textContent='Stop after current';let failures=[],warnings=[],done=0,saved=0,bytes=0;const start=performance.now(),dateFolders=$('dateFolders').checked,queueUpload=$('queueUploads').checked;workflowButtons();try{await savePrefs()}catch(e){busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;updateSelection();workflowButtons();notice(e.message,'error');return}
@@ -538,7 +562,7 @@ function prefs(){return {manage_wifi:$('manageWifi').checked,manage_vpn:$('manag
 function workMessage(msg,error=false){$('workMessage').textContent=msg;$('workMessage').style.color=error?'#ffc4bd':'var(--soft)'}
 function fillSelect(el,items,value,placeholder){el.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=placeholder;el.append(empty);for(const item of items){const opt=document.createElement('option');opt.value=item.value;opt.textContent=item.label;el.append(opt)}if(value&&!items.some(i=>i.value===value)){const old=document.createElement('option');old.value=value;old.textContent='Previously selected (unavailable): '+value;el.append(old)}el.value=value||''}
 function workflowButtons(){for(const id of ['prefTheme','prefAccent','prefMode','prefRange','prefSort','prefMedia','prefSaved','prefTile','prefGroup','prefFolders','useCurrentView','resetView','openWizard','originalSettings','changeFolder','nextFolder'])$(id).disabled=busy;$('connectDrive').disabled=busy||workStatus?.cloud_setup?.state==='running'||Boolean(workStatus?.recovery||workStatus?.camera_active);$('testRemote').disabled=busy||Boolean(workStatus?.recovery||workStatus?.camera_active);for(const id of workflowFields)$(id).disabled=busy||Boolean(workStatus?.manual_network&&['manageWifi','manageVpn','cameraProfile','internetProfile'].includes(id));$('savePrefs').disabled=busy;$('restoreInternet').disabled=busy;$('refreshSystem').disabled=busy||systemInFlight;$('queueExisting').disabled=busy;$('retryUploads').disabled=busy||Boolean(workStatus?.camera_active)||Boolean(workStatus?.recovery)}
-function applyWorkflow(data){workStatus=data;updateQuick();renderUploadDashboard(data);renderCloudSetup(data);const c=data.counts||{};const active=data.camera_active||data.recovery;$('workflowBadge').textContent=active?'Camera session / restore pending':(c.uploading?'Uploading':c.pending?'Backup pending':'Ready');$('queueCounts').textContent=(c.pending||0)+' pending · '+(c.uploading||0)+' uploading · '+(c.uploaded||0)+' uploaded · '+(c.failed||0)+' failed';const list=$('jobList');list.replaceChildren();for(const j of data.jobs||[]){const row=document.createElement('div');row.className='job-row';const left=document.createElement('div');const name=document.createElement('b');name.textContent=j.path;const dest=document.createElement('small');dest.textContent=j.remote+':'+j.dest+(j.verification?' · '+j.verification:'');left.append(name,dest);if(j.error){const err=document.createElement('small');err.className='job-error';err.textContent=j.error;left.append(err)}const status=document.createElement('span');status.className='job-status '+j.status;status.textContent=j.status;const controls=document.createElement('div');controls.className='job-controls';controls.append(status);if(j.status==='failed'){const retry=document.createElement('button');retry.textContent='Requeue';retry.onclick=()=>changeJob(j.id,'retry');controls.append(retry)}if(['pending','failed'].includes(j.status)){const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>changeJob(j.id,'remove');controls.append(remove)}row.append(left,controls);list.append(row)}workflowButtons()}
+function applyWorkflow(data){workStatus=data;renderImportActivity(data.import_activity);updateQuick();renderUploadDashboard(data);renderCloudSetup(data);const c=data.counts||{};const active=data.camera_active||data.recovery;$('workflowBadge').textContent=active?'Camera session / restore pending':(c.uploading?'Uploading':c.pending?'Backup pending':'Ready');$('queueCounts').textContent=(c.pending||0)+' pending · '+(c.uploading||0)+' uploading · '+(c.uploaded||0)+' uploaded · '+(c.failed||0)+' failed';const list=$('jobList');list.replaceChildren();for(const j of data.jobs||[]){const row=document.createElement('div');row.className='job-row';const left=document.createElement('div');const name=document.createElement('b');name.textContent=j.path;const dest=document.createElement('small');dest.textContent=j.remote+':'+j.dest+(j.verification?' · '+j.verification:'');left.append(name,dest);if(j.error){const err=document.createElement('small');err.className='job-error';err.textContent=j.error;left.append(err)}const status=document.createElement('span');status.className='job-status '+j.status;status.textContent=j.status;const controls=document.createElement('div');controls.className='job-controls';controls.append(status);if(j.status==='failed'){const retry=document.createElement('button');retry.textContent='Requeue';retry.onclick=()=>changeJob(j.id,'retry');controls.append(retry)}if(['pending','failed'].includes(j.status)){const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>changeJob(j.id,'remove');controls.append(remove)}row.append(left,controls);list.append(row)}workflowButtons()}
 let lastDriveReady='';
 function renderCloudSetup(d){const setup=d.cloud_setup||{};$('driveSetupStatus').textContent=setup.message||'';$('connectDrive').disabled=busy||setup.state==='running'||Boolean(d.recovery||d.camera_active);$('testRemote').disabled=busy||Boolean(d.recovery||d.camera_active);$('manualHint').hidden=!d.manual_network;if(d.manual_network)$('restoreInternet').textContent='Confirm internet restored';if(setup.state==='ready'&&lastDriveReady!==setup.remote&&!systemInFlight){refreshSystem(true)}}
 $('connectDrive').onclick=async()=>{try{if(!confirm('Open Google sign-in to create a new limited-access rclone remote?'))return;await api('setup-drive',{name:$('driveName').value.trim()||'SonyDrive'});await pollWorkflow()}catch(e){$('driveSetupStatus').textContent=e.message}};
@@ -557,17 +581,44 @@ $('queueExisting').onclick=async()=>{if(!confirm('Queue every saved media file (
 let jobOffset=0,localOffset=0,localRows=[],localPicked=new Map(),localCount=0,localLoading=false,localAdding=false;
 function queuePage(){return {status:$('jobFilter').value||'all',query:$('jobSearch').value||'',offset:jobOffset}}
 function bytesLabel(n){return n?fileSize(n):'0 B'}
+let importDismissed=false, importWasActive=false;
+function renderImportActivity(a){
+ if(!a||!a.stage)return;
+ if(a.active&&!importWasActive)importDismissed=false;
+ importWasActive=!!a.active;
+ $('importMonitor').hidden=importDismissed&&!a.active;
+ $('importStage').textContent=a.stage;
+ $('importBytes').textContent=bytesLabel(a.bytes||0);
+ $('importFiles').textContent=a.files||0;
+ $('importSpeed').textContent=a.speed?fileSize(a.speed)+'/s':'—';
+ $('importElapsed').textContent=Math.floor((a.elapsed||0)/60)+'m '+((a.elapsed||0)%60)+'s';
+ $('importFile').textContent=a.file?'Latest file: '+a.file:'';
+ $('importAdvice').textContent=a.error||(!a.active?(a.stage==='Import complete'?'Batch ready. Choose the originals to save in Import, or open the Originals inbox.':''):(a.idle>=20?'No new output or file growth for '+a.idle+'s. Check the camera is on the same normal Wi-Fi, not DIRECT. Verify Send to Computer registration and NordVPN local network access.':a.bytes?'Receiving data. Total size is not yet known. Keep the camera awake.':'Waiting for discovery or the camera file list. Keep Send to Computer open.'));
+ $('importLog').textContent=a.log||'Waiting for AirMTP output…';
+ $('importBar').hidden=!a.active;
+ $('cancelImport').hidden=!a.active||a.stage==='Restoring internet';
+ $('cancelImport').disabled=!!a.cancel_requested;
+ $('dismissImport').hidden=!!a.active;
+}
+$('cancelImport').onclick=async()=>{if(!confirm('Cancel this import? The incomplete batch will be kept separate from your saved media.'))return;$('cancelImport').disabled=true;try{await api('cancel-import',{});$('importStage').textContent='Cancellation requested…';await pollWorkflow()}catch(e){$('importAdvice').textContent=e.message;$('cancelImport').disabled=false}};
+$('dismissImport').onclick=()=>{importDismissed=true;$('importMonitor').hidden=true};
+
 function renderUploadDashboard(data){
  const c=data.counts||{},stats=data.stats||{},p=data.progress||{};
  for(const k of ['pending','uploading','uploaded','failed']){$(k+'Count').textContent=c[k]||0;$(k+'Bytes').textContent=bytesLabel(stats[k]?.bytes||0)}
  const active=data.camera_active||data.recovery;
  $('queueDestination').textContent=data.settings?.remote?'Destination: '+data.settings.remote+':'+data.settings.remote_folder:'Choose a cloud destination above.';
- $('queueState').textContent=data.paused?(c.uploading?'Pausing after current file':'Queue paused'):active?'Waiting for camera session to finish':c.uploading?'Uploading now':c.pending?'Files waiting to upload':c.failed?'Some files need attention':'Ready';
+ $('queueState').textContent=data.paused?(c.uploading?'Pausing after current file':'Queue paused'):active?'Waiting for camera session to finish':c.uploading?'Uploading now':c.pending?(data.upload_blocker||'Files waiting to upload'):c.failed?'Some files need attention':'Ready';
  $('pauseUploads').textContent=data.paused?'Resume queue':'Pause after current';
  const sent=Math.min(p.sent||0,p.bytes||0), pct=p.bytes?Math.round(100*sent/p.bytes):0;
  $('uploadBar').value=pct;
+ const allBytes=['pending','uploading','uploaded','failed'].reduce((n,k)=>n+(stats[k]?.bytes||0),0);
+ const verified=stats.uploaded?.bytes||0;
+ $('uploadOverall').value=allBytes?100*verified/allBytes:0;
+ $('uploadOverallText').textContent=allBytes?bytesLabel(verified)+' of '+bytesLabel(allBytes)+' verified across queue history':'No files queued';
+ if(p.stage==='Verifying cloud copy')$('queueState').textContent='Verifying cloud copy';
  const eta=p.speed>0&&p.bytes>sent?Math.ceil((p.bytes-sent)/p.speed):0;
- $('queueProgress').textContent=p.file?p.file+' · '+bytesLabel(sent)+' / '+bytesLabel(p.bytes)+' · '+pct+'%'+(p.speed?' · '+fileSize(p.speed)+'/s':'')+(eta?' · ~'+Math.ceil(eta/60)+' min left':''):(data.message||'No active upload.');
+ $('queueProgress').textContent=p.file?(p.stage||'Uploading')+' · '+p.file+' · '+bytesLabel(sent)+' / '+bytesLabel(p.bytes)+' · '+pct+'%'+(p.speed?' · '+fileSize(p.speed)+'/s':'')+(eta?' · ~'+Math.ceil(eta/60)+' min left':''):(data.message||'No active upload.');
  const total=data.total??(data.jobs||[]).length;
  $('jobPage').textContent=total?((data.offset||0)+1)+'–'+Math.min((data.offset||0)+50,total)+' of '+total:'No matching jobs';
  $('jobPrev').disabled=jobOffset===0;$('jobNext').disabled=jobOffset+50>=total;
@@ -762,28 +813,65 @@ class AirMTP:
         return args
 
     def ingest(self, script, args, flow):
-        # A unique, isolated directory per batch. Failed batches remain
-        # quarantined and never appear in the gallery or cloud queue.
+        # Isolate incomplete batches, and report actual file growth rather than
+        # guessing a percentage before the camera has supplied its listing.
         pending = Path(tempfile.mkdtemp(prefix="partial-", dir=self.inbox))
         log = pending / "transfer.log"
         cmd = [sys.executable, "-u", str(script), *args, "--outputdir", str(pending)]
-        flow.message = "AirMTP is importing originals. Keep Send to Computer open."
+        start = time.monotonic()
+        last_change = last_sample = start
+        previous_bytes = previous_log = 0
+        speed = 0
+        flow.import_activity = {"active": True, "stage": "Waiting for camera discovery", "bytes": 0,
+                                "files": 0, "elapsed": 0, "idle": 0, "log": "", "speed": 0}
         with log.open("wb") as handle:
             proc = subprocess.Popen(cmd, cwd=script.parent, stdin=subprocess.DEVNULL,
                                     stdout=handle, stderr=subprocess.STDOUT,
                                     env={**os.environ, "LC_ALL": "C"})
             self.process = proc
             try:
-                start = time.monotonic()
-                while proc.poll() is None:
-                    if flow.stop_event.is_set():
-                        raise RuntimeError("AirMTP interrupted; unfinished batch is quarantined.")
-                    if time.monotonic() - start > 6 * 3600:
-                        raise RuntimeError("AirMTP exceeded its six-hour import limit.")
+                while True:
+                    now = time.monotonic()
+                    total = count = 0
+                    newest = ("", 0)
+                    for item in pending.rglob("*"):
+                        if item == log or item.is_symlink():
+                            continue
+                        try:
+                            st = item.stat()
+                            if not item.is_file():
+                                continue
+                        except OSError:
+                            continue
+                        count += int(item.suffix.lower() in MEDIA_EXTENSIONS)
+                        total += st.st_size
+                        if st.st_mtime >= newest[1]:
+                            newest = (item.name, st.st_mtime)
+                    log_size = log.stat().st_size
                     with log.open("rb") as read:
-                        read.seek(max(0, log.stat().st_size - 2048))
-                        last = read.read().decode("utf-8", "replace").strip().splitlines()
-                    flow.message = "AirMTP: " + (last[-1][-240:] if last else "Waiting for camera...")
+                        read.seek(max(0, log_size - 6000))
+                        tail = read.read().decode("utf-8", "replace").replace("\r", "\n").strip()
+                    if total != previous_bytes or log_size != previous_log:
+                        last_change = now
+                    speed = max(0, total - previous_bytes) / max(0.25, now - last_sample)
+                    previous_bytes, previous_log, last_sample = total, log_size, now
+                    idle = int(now - last_change)
+                    stage = "Receiving originals" if total else "Waiting for camera / reading card"
+                    if idle >= 20:
+                        stage = "No new transfer activity"
+                    flow.import_activity = {"active": True, "stage": stage, "bytes": total, "files": count,
+                                            "file": newest[0], "elapsed": int(now - start), "idle": idle,
+                                            "speed": speed, "log": tail}
+                    if proc.poll() is not None:
+                        break
+                    if flow.stop_event.is_set() or flow.import_cancel.is_set():
+                        raise InterruptedError("AirMTP cancelled. Unfinished batch is quarantined; earlier imports are intact.")
+                    if not total and now - start >= 300:
+                        raise RuntimeError("No file data received after 5 minutes. Check camera registration, the current Wi-Fi and the live AirMTP log. Try a smaller date range or the camera IP.")
+                    if idle >= 180:
+                        raise RuntimeError("No AirMTP output or file growth for 3 minutes. Check same Wi-Fi, registered computer, VPN and camera IP. Retry after exiting Send to Computer.")
+                    if now - start > 6 * 3600:
+                        raise RuntimeError("AirMTP exceeded its six-hour import limit.")
                     time.sleep(1)
             finally:
                 if proc.poll() is None:
@@ -794,12 +882,10 @@ class AirMTP:
                         proc.kill(); proc.wait()
                 self.process = None
         if proc.returncode:
-            with log.open("rb") as read:
-                read.seek(max(0, log.stat().st_size - 3000))
-                tail = read.read().decode("utf-8", "replace")
             raise RuntimeError("AirMTP import failed. Check Send to Computer, the camera's registered computer and its IP. Partial files were kept out of the gallery.\n" + tail[-1800:])
         done = pending.with_name("batch-" + pending.name.removeprefix("partial-"))
         pending.rename(done)
+        flow.import_activity = {**flow.import_activity, "active": False, "stage": "Import complete", "speed": 0}
         flow.message = "AirMTP finished. Originals are in the local inbox."
 
     def catalogue(self):
@@ -932,6 +1018,9 @@ class Workflow:
         self.thread = None
         self.camera_active = False
         self.progress = {}
+        self.import_activity = {}
+        self.import_cancel = threading.Event()
+        self.upload_blocker = ""
         self.message = ""
         self.manual_upload = False
         self.output.mkdir(parents=True, exist_ok=True)
@@ -1217,7 +1306,8 @@ class Workflow:
                 except Exception:
                     pass
             previous = next((x["uuid"] for x in active if x["kind"]=="wifi" and not x["camera"] and x["uuid"]!=cfg["camera_uuid"]), "")
-            target = cfg["internet_uuid"] or previous
+            # AirMTP must stay on the network the camera is actually using.
+            target = (previous if airmtp else "") or cfg["internet_uuid"] or previous
             if not target:
                 target = next((x["uuid"] for x in active if x["kind"]=="ethernet" and not x["camera"]), "")
             camera = "" if airmtp else cfg["camera_uuid"]
@@ -1389,7 +1479,9 @@ class Workflow:
             jobs=[dict(r) for r in db.execute("SELECT id,path,remote,dest,status,bytes,attempts,error,verification FROM jobs "+where+" ORDER BY CASE status WHEN 'uploading' THEN 0 WHEN 'failed' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END,id DESC LIMIT 50 OFFSET ?",params+[offset])]
         return {"counts":counts,"stats":stats,"total":total,"offset":offset,"paused":bool(self.get("upload_paused",False)),"jobs":jobs,"progress":dict(self.progress),"message":self.message,
                 "settings":self.settings(),"recovery":self.get("recovery"),"camera_active":self.camera_active,
-                "manual_network":self.manual_network,"cloud_setup":dict(self.cloud_setup)}
+                "manual_network":self.manual_network,"cloud_setup":dict(self.cloud_setup),
+                "import_activity":{**self.import_activity,"cancel_requested":self.import_cancel.is_set()},
+                "upload_blocker":self.upload_blocker}
 
     def set_paused(self, paused):
         if type(paused) is not bool:
@@ -1532,11 +1624,12 @@ class Workflow:
             raise RuntimeError("Local file changed since it was queued. No upload performed.")
         remote=self.remote_name(job["remote"])
         dest=remote+":"+job["dest"]
-        self.progress={"file":job["path"],"bytes":size}
+        self.progress={"file":job["path"],"bytes":size,"stage":"Uploading"}
         # Immutable copy: never overwrite a conflicting cloud object, never
         # delete local or remote data. Rclone performs its own checksum checks.
         self.copy_with_progress(["rclone","copyto",str(path),dest,"--immutable","--checksum","--retries","3",
                      "--low-level-retries","5","--contimeout","15s","--timeout","90s"])
+        self.progress.update({"stage":"Verifying cloud copy","sent":size,"speed":0})
         info=json.loads(self.runner(["rclone","lsjson",dest,"--stat","--hash"],60))
         if not isinstance(info,dict) or info.get("IsDir") or info.get("Size")!=size:
             raise RuntimeError("Cloud object size verification failed.")
@@ -1556,6 +1649,7 @@ class Workflow:
                 self.manual_upload=False
                 return False
             allowed,reason=self.can_upload()
+            self.upload_blocker=reason if not allowed else ""
             if not allowed:
                 self.message=reason
                 return False
@@ -1789,26 +1883,41 @@ class State:
         adapter = AirMTP(self.output)
         self.camera = None
         if not browse:
-            script = adapter.script(str(config.get("path", "")))
-            args = adapter.options(config)
             flow = self.workflow
-            with flow.lock:
-                flow.configure(preferences)
-                flow.prepare(airmtp=True)
+            flow.import_cancel.clear()
+            flow.import_activity = {"active": True, "stage": "Preparing network and AirMTP", "bytes": 0, "files": 0}
+            try:
+                script = adapter.script(str(config.get("path", "")))
+                args = adapter.options(config)
+                if not flow.lock.acquire(blocking=False):
+                    raise RuntimeError("Another transfer is active. Pause uploads and wait for the current file to finish, then retry.")
                 try:
-                    adapter.ingest(script, args, flow)
-                except Exception as exc:
-                    if flow.settings()["restore_after"]:
-                        try:
+                    flow.configure(preferences)
+                    flow.prepare(airmtp=True)
+                    try:
+                        if flow.import_cancel.is_set():
+                            raise InterruptedError("Import cancelled before starting AirMTP.")
+                        adapter.ingest(script, args, flow)
+                    except Exception as exc:
+                        if flow.settings()["restore_after"]:
+                            flow.import_activity = {**flow.import_activity, "stage": "Restoring internet"}
+                            try:
+                                flow.restore()
+                            except Exception as restore_error:
+                                raise RuntimeError(f"{exc}\nRestore internet: {restore_error}") from exc
+                        raise
+                    else:
+                        if flow.settings()["restore_after"]:
+                            flow.import_activity = {**flow.import_activity, "active": True, "stage": "Restoring internet"}
                             flow.restore()
-                        except Exception as restore_error:
-                            raise RuntimeError(f"{exc}\nRestore internet: {restore_error}") from exc
-                    raise
-                else:
-                    # One AirMTP session ends at batch completion. Restore
-                    # the user's network/VPN before browsing local originals.
-                    if flow.settings()["restore_after"]:
-                        flow.restore()
+                finally:
+                    flow.lock.release()
+                flow.import_activity = {**flow.import_activity, "active": False, "stage": "Import complete"}
+            except Exception as exc:
+                flow.import_activity = {**flow.import_activity, "active": False,
+                                        "stage": "Cancelled" if isinstance(exc, InterruptedError) else "Import failed",
+                                        "error": str(exc), "speed": 0}
+                raise
         adapter.catalogue()
         self.load_history()
         self.camera = adapter
@@ -1993,6 +2102,14 @@ class Handler(BaseHTTPRequestHandler):
             if tail == "transfer-profiles":
                 self.json_reply(state.workflow.transfer_profiles(body.get("action","list"),body.get("name",""),body.get("values")))
                 return
+            if tail == "connect" and state._workflow is not None and state._workflow.import_activity.get("active"):
+                raise RuntimeError("An original import is already running. Watch the camera transfer panel or cancel it first.")
+            if tail == "cancel-import":
+                flow = state.workflow
+                if flow.import_activity.get("active"):
+                    flow.import_cancel.set()
+                self.json_reply({"cancel_requested": flow.import_cancel.is_set()})
+                return
             if tail == "workflow-status":
                 self.json_reply(state.workflow.summary(body.get("status","all"),body.get("query",""),body.get("offset",0)))
                 return
@@ -2122,6 +2239,65 @@ def remove_session(output, url):
             pass
 
 
+def verified_linux_lock_owner(output):
+    """Return the same-user picker PID owning this exact flock, or None."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        lock = (output / ".sony-picker-v4.lock").stat()
+        for line in Path("/proc/locks").read_text().splitlines():
+            parts = line.split()
+            if len(parts) < 8 or parts[1:4] != ["FLOCK", "ADVISORY", "WRITE"]:
+                continue
+            major, minor, inode = parts[5].split(":")
+            if (int(major, 16), int(minor, 16), int(inode)) != (os.major(lock.st_dev), os.minor(lock.st_dev), lock.st_ino):
+                continue
+            pid = int(parts[4])
+            if pid <= 1 or pid == os.getpid():
+                return None
+            proc = Path("/proc") / str(pid)
+            if proc.stat().st_uid != os.getuid():
+                return None
+            args = (proc / "cmdline").read_bytes().split(b"\0")
+            cwd = (proc / "cwd").resolve()
+            # Only this installation, not another Python program or another
+            # picker with its own independent lock.
+            if len(args) < 2 or "python" not in Path(os.fsdecode(args[0])).name.lower():
+                return None
+            script = next((Path(os.fsdecode(a)) for a in args[1:] if Path(os.fsdecode(a)).name == "sony_gallery.py"), None)
+            if script is None or (cwd / script).resolve() != Path(__file__).resolve():
+                return None
+            return pid
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def request_old_instance_shutdown(output):
+    # pidfd targets the verified process, not a recycled PID. Do not fall back
+    # to a broad process-name kill, and never remove the lock file.
+    if not sys.stdin.isatty() or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        return False
+    pid = verified_linux_lock_owner(output)
+    if pid is None:
+        return False
+    try:
+        fd = os.pidfd_open(pid)
+    except OSError:
+        return False
+    try:
+        print(f"Existing Sony Media Picker (PID {pid}) is not responding. Restart may interrupt active transfers.", flush=True)
+        answer = input("Request graceful shutdown and reopen? [y/N] ").strip().lower()
+        if answer not in ("y", "yes") or verified_linux_lock_owner(output) != pid:
+            return False
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        return True
+    except (OSError, EOFError):
+        return False
+    finally:
+        os.close(fd)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Browse Sony JPEGs or import original media through AirMTP.")
     parser.add_argument("--address", default="", help="Camera IPv4 address; default auto-detect.")
@@ -2147,13 +2323,26 @@ def main():
             state.workflow
         except InstanceAlreadyRunning:
             existing = find_running_session(state.output)
-            if existing is None:
+            if existing is not None:
+                print(f"Sony Media Picker is already running. Reusing:\n{existing}", flush=True)
+                if not args.no_browser:
+                    webbrowser.open(existing)
+                return 0
+            if not args.no_browser and request_old_instance_shutdown(state.output):
+                print("Waiting for the old process to finish safely…", flush=True)
+                deadline = time.monotonic() + 25
+                while True:
+                    try:
+                        state.workflow
+                        break
+                    except InstanceAlreadyRunning:
+                        if time.monotonic() >= deadline:
+                            print("The old process has not stopped. Finish any transfers and close its terminal; no force kill was attempted.", file=sys.stderr, flush=True)
+                            return 1
+                        time.sleep(.25)
+            else:
                 print("Sony Media Picker is already running for this folder, but its session could not be reached. Finish any transfers and close the previous app terminal before trying again.", file=sys.stderr, flush=True)
                 return 1
-            print(f"Sony Media Picker is already running. Reusing:\n{existing}", flush=True)
-            if not args.no_browser:
-                webbrowser.open(existing)
-            return 0
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.state = state
         server.prefix = "/" + secrets.token_urlsafe(24) + "/"
