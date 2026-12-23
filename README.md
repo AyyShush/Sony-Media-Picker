@@ -47,7 +47,7 @@ From your cloned repository, run:
 sh install-desktop.sh
 ```
 
-This creates a **Sony Media Picker** launcher in your application menu and, if your desktop folder exists, a desktop shortcut. No sudo required. If your desktop environment asks, right-click the shortcut and choose **Allow Launching** or **Trust and Launch**. The launcher keeps a terminal open for the local server; close it when you finish. If you move the repository, run the installer again.
+This creates a **Sony Media Picker** launcher in your application menu and, if your desktop folder exists, a desktop shortcut. No sudo required. If your desktop environment asks, right-click the shortcut and choose **Allow Launching** or **Trust and Launch**. The launcher keeps a terminal open for the local server. Opening the shortcut again for the same download folder reuses the running session instead of starting another server. Closing only the browser tab does not stop the app; finish transfers and press Ctrl+C in the original terminal to exit. If updating from an older running version, stop it once before opening the updated app. If you move the repository, run the installer again.
 
 ### Windows quick start
 
