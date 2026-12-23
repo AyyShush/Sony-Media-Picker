@@ -28,6 +28,19 @@ for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?
  await new Promise(r=>setImmediate(r));
  assert.equal(elements.filterPanel.hidden,true);
  assert.equal(elements.layout.hidden,true);
+ run("renderImportActivity({active:true,stage:'Receiving originals',bytes:4096,files:2,file:'test.ARW',elapsed:7,log:'Camera connected'})");
+ assert.equal(elements.importMonitor.hidden,false);
+ assert.equal(elements.importStage.textContent,'Receiving originals');
+ assert.equal(elements.importFiles.textContent,2);
+ assert.equal(elements.importLog.textContent,'Camera connected');
+ run("renderImportActivity({active:false,stage:'Cancelled',error:'Cancelled safely'})");
+ assert.equal(elements.cancelImport.hidden,true);
+ elements.dismissImport.onclick();
+ assert.equal(elements.importMonitor.hidden,true);
+ run("renderUploadDashboard({counts:{uploading:1,uploaded:1},stats:{uploading:{bytes:200},uploaded:{bytes:100}},progress:{file:'a.jpg',bytes:200,sent:200,stage:'Verifying cloud copy'}})");
+ assert.equal(elements.queueState.textContent,'Verifying cloud copy');
+ assert(Math.abs(elements.uploadOverall.value-100/3)<0.01);
+
  assert.equal(run('libraryRows.length'),2);
  elements.libType.value='video';elements.libType.onchange();assert.equal(run('libraryFiltered.length'),1);
  run('openLibPreview(libraryFiltered[0])');assert.equal(elements.libVideo.hidden,false);
