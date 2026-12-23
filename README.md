@@ -12,19 +12,34 @@ A local-first, browser-based wireless camera importer for Linux and Windows, wit
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
 - Local copies are retained. No cloud deletion or overwriting is performed.
 
+## Four workspaces
+
+- **Library:** browse saved photos and supported videos, select files for backup.
+- **Import:** choose your camera mode, relevant filters and import; the live transfer panel remains visible during AirMTP.
+- **Backups:** monitor verification, add local files, start/pause/retry the queue.
+- **Settings:** cloud accounts, network controls, appearance and other advanced preferences.
+
 ## Local library and transfer profiles
 
 The app now opens in **Library**, a fully offline view of media saved under the active download folder, including files saved by earlier versions. Use Refresh library to rescan after external file changes. Browse by date, folder, media type, file size or filename; select existing files for backup without copying them again. The Originals inbox button opens the previously imported AirMTP batches separately. Hidden files, partial imports and symbolic links are excluded from the saved-media view.
 
 JPEG and PNG previews are displayed in the browser; supported MP4/MOV codecs can be played and seeked. Other originals, including RAW, can be downloaded unchanged and opened in a compatible viewer. Newly imported photos retain their capture dates in history. Older files use available capture metadata, dated folders or modification time, marked as such. Optional Pillow (`sudo apt install python3-pil` on Debian or `py -m pip install Pillow` on Windows) provides resized thumbnails and EXIF date extraction; the app still runs without it.
 
-In **Import**, configure your transfer mode, date/type filters, AirMTP options, Wi-Fi/VPN settings, backup remote and cloud folder, then enter a name and click Save current setup as profile. Apply a profile to reuse those settings or remove it without deleting any files. Profiles are stored in the active download folder's existing workflow database. Applying a profile requires the camera session to be finished. Existing queued jobs keep their original cloud destination.
+In **Import**, expand **Saved profiles and advanced options** to create or apply additional named profiles, for example a trip with its own cloud folder. Configure the mode and relevant filters first, then enter a name and click Save current setup as profile. Apply a profile to reuse those settings or remove it without deleting any files. Profiles are stored in the active download folder's existing workflow database. Applying a profile requires the camera session to be finished. Existing queued jobs keep their original cloud destination.
 
 Cloud folders can be named directly in the Library or in connection and backup settings (for example `Holidays/Venezuela 2026`). Google Drive and supported file-storage remotes use the existing verified upload queue. Google Photos has separate APIs and is not integrated into the verified queue; the app provides a link for manual uploads.
 
 ## First launch and preferences
 
-The first launch opens a three-step setup guide, with dependency checks, your usual camera mode and optional cloud backup. You can skip the guide or reopen it from Settings. Optional tools must still be installed separately.
+The first launch opens a three-step setup guide. Existing users can open **Setup guide** or **Edit setup** from Import, or **Run setup guide again** in Settings.
+
+1. Choose JPEG, RAW/video originals (AirMTP), or the offline inbox. The guide shows instructions relevant to that mode and optional dependency checks.
+2. Set your normal date/type choices and folder organisation. Advanced controls include the saved Wi-Fi profiles, VPN permission, restoration, optional private camera IP and AirMTP script path.
+3. Choose local-only, queue cloud backup for later, or automatic backup after saving. Select an existing authorised cloud account and folder, or connect Google Drive directly in the wizard.
+
+**Save setup** stores an independent preset for that mode in the existing local database and applies it together with the active defaults. Selecting a previously configured mode reuses its preset. A new mode defaults to local-only until you choose its backup preference. Saving a preset does not connect to a camera or enqueue any files. The guide is optional; temporary date/type choices can be changed directly on Import. Use **Save current settings for this mode** to keep those choices; named profiles remain separate. If a saved account is unavailable, select local-only or reconnect it before backing up. Existing queue entries are not changed.
+
+The guide does not install optional dependencies automatically. Network management still requires an explicit camera connection and, when applicable, confirmation before temporarily disconnecting NordVPN.
 
 Under Settings, choose your theme, accent colour, thumbnail size, default camera mode, date range, sort order, media and saved-file filters, date grouping and download subfolders. Save settings to remember your preferences, or use the current gallery as your default. Original import settings retain AirMTP paths, camera addresses and media/date choices. Existing network and cloud settings remain available.
 
