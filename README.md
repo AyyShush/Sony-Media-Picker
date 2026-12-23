@@ -47,7 +47,7 @@ From your cloned repository, run:
 sh install-desktop.sh
 ```
 
-This creates a **Sony Media Picker** launcher in your application menu and, if your desktop folder exists, a desktop shortcut. No sudo required. If your desktop environment asks, right-click the shortcut and choose **Allow Launching** or **Trust and Launch**. The launcher keeps a terminal open for the local server. Opening the shortcut again for the same download folder reuses the running session instead of starting another server. Closing only the browser tab does not stop the app; finish transfers and press Ctrl+C in the original terminal to exit. If updating from an older running version, stop it once before opening the updated app. If you move the repository, run the installer again.
+This creates a **Sony Media Picker** launcher in your application menu and, if your desktop folder exists, a desktop shortcut. No sudo required. If your desktop environment asks, right-click the shortcut and choose **Allow Launching** or **Trust and Launch**. The launcher keeps a terminal open for the local server. Opening the shortcut again for the same download folder reuses the running session instead of starting another server. Closing only the browser tab does not stop the app; finish transfers and press Ctrl+C in the original terminal to exit. If an older running version does not respond, Linux terminal launches offer to request graceful shutdown when the exact same-user lock owner is verified. No process is force-killed and the lock is never deleted. If verification is unavailable, manually stop the original terminal. If you move the repository, run the installer again.
 
 ### Windows quick start
 
@@ -75,6 +75,10 @@ git clone https://github.com/shezi/airmtp.git ~/airmtp
 ```
 
 Choose **Send to Computer** on the camera, with the camera and computer joined to the same ordinary Wi-Fi network. Select AirMTP mode in the application; set the file types and date range, then import. You can specify the script path and private camera IP manually if auto discovery fails.
+
+The **Camera transfer** panel appears during import and shows actual staged bytes, detected file count, latest file, current speed, elapsed time and the last AirMTP output. AirMTP does not always provide a total size, so the import indicator is indeterminate. Expand the diagnostics to see whether discovery, scanning, or receiving is happening. If no output or file growth occurs for three minutes, or no file data arrives within five minutes, the import stops with troubleshooting guidance. Cancel import stops the AirMTP subprocess and keeps incomplete batches quarantined. Retry with a smaller date range or a private camera IP. The current normal Wi-Fi takes priority over a previously saved internet profile during AirMTP.
+
+The upload center shows the current file's transfer and verification stage and an overall verified-byte indicator across the queue history. Uploads remain blocked during camera sessions and network recovery.
 
 Sony cameras may require one-time USB registration using Sony software. MTP format availability varies by camera and firmware. Sony MTP sessions can end after each invocation; this app imports a batch first, then supports individual selection from the local inbox. RAW and video previews use format placeholders. Inbox copies remain on disk, so account for extra storage.
 
