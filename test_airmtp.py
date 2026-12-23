@@ -78,3 +78,48 @@ print('Transferred four')
     else: raise AssertionError("Inverted dates")
 
 print("PASS: AirMTP command, originals, inbox, network and failure handling.")
+
+# Live progress and cancellation must work while the import holds flow.lock.
+import threading, time
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    flow = app.Workflow(root / "media", Runner())
+    state = app.State(flow.output, "", 64321)
+    state._workflow = flow
+    script = root / "airmtp.py"
+    script.write_text("""
+import sys, time
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index('--outputdir')+1])/'slow.ARW'
+print('Camera connected; receiving slow.ARW', flush=True)
+with p.open('wb') as f:
+    for _ in range(200):
+        f.write(b'x'*4096); f.flush(); time.sleep(.05)
+""")
+    errors = []
+    def run():
+        try: state.airmtp_connect({"path":str(script)}, {})
+        except Exception as exc: errors.append(exc)
+    th = threading.Thread(target=run)
+    th.start()
+    try:
+        deadline = time.monotonic()+10
+        while time.monotonic()<deadline:
+            activity = flow.summary()["import_activity"]
+            if activity.get("bytes",0)>0: break
+            time.sleep(.1)
+        assert activity["active"] and activity["bytes"]>0, activity
+        assert activity["file"]=="slow.ARW" and "Camera connected" in activity["log"]
+        flow.import_cancel.set()
+        th.join(12)
+        assert not th.is_alive()
+        assert errors and isinstance(errors[0],InterruptedError), errors
+        assert flow.summary()["import_activity"]["stage"]=="Cancelled"
+        assert not flow.summary()["import_activity"]["active"]
+        assert not list((flow.output / app.STAGING_NAME).glob("batch-*"))
+        assert list((flow.output / app.STAGING_NAME).glob("partial-*"))
+        assert not flow.get("recovery")
+    finally:
+        flow.import_cancel.set()
+        th.join(15)
+print("PASS: live byte/file/log polling and cancellation, with network restoration and quarantined partials.")
