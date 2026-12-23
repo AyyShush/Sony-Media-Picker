@@ -87,3 +87,78 @@ with tempfile.TemporaryDirectory() as tmp:
     else: raise AssertionError("invalid destination")
     assert flow.transfer_profiles("delete","Holiday RAW")["profiles"]=={}
 print("PASS: named transfer profiles, validation, persistence and removal without changing active setup.")
+
+# Exercise the real OS lock and HTTP server using separate processes.
+import json
+import os
+import subprocess
+import sys
+
+def launch(root):
+    command = [sys.executable, "-u", str(Path(app.__file__).resolve()),
+               "--output", str(root), "--no-browser"]
+    return command, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+def stop_process(process, abrupt=False):
+    if process.poll() is None:
+        if abrupt:
+            process.kill()
+        else:
+            process.terminate()
+    try:
+        return process.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        return process.communicate(timeout=5)
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    media = root / "DSC00001.jpg"
+    media.write_bytes(b"existing photo")
+    descriptor = root / app.SESSION_FILENAME
+    # A stale descriptor must never redirect a new launch.
+    descriptor.write_text('{"url":"https://example.com/"}',encoding="utf-8")
+    assert app.read_session(root) is None
+    command, first = launch(root)
+    try:
+        # Launch immediately, not only after the first app is fully ready.
+        second = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 15
+            while first.poll() is None and second.poll() is None and time.monotonic() < deadline:
+                time.sleep(.05)
+            assert (first.poll() is None) != (second.poll() is None), "Exactly one instance must remain active"
+            active, duplicate = (first, second) if first.poll() is None else (second, first)
+            out, err = duplicate.communicate(timeout=5)
+            assert duplicate.returncode == 0, (out, err)
+            url = app.find_running_session(root, timeout=5)
+            assert url and url in out and "Reusing" in out, (out, err)
+            with app.OPENER.open(url, timeout=3) as response:
+                assert response.status == 200
+            flow = app.Workflow(root, CloudRunner())
+            flow.configure({"ui":{"theme":"light"}})
+            assert media.read_bytes() == b"existing photo"
+            # Force an abrupt exit and leave the stale descriptor behind.
+            stop_process(active, abrupt=True)
+            assert descriptor.exists()
+            _, restarted = launch(root)
+            try:
+                deadline = time.monotonic() + 15
+                restarted_url = None
+                while time.monotonic() < deadline and restarted.poll() is None:
+                    candidate = app.find_running_session(root, timeout=.2)
+                    if candidate and candidate != url:
+                        restarted_url = candidate
+                        break
+                assert restarted_url, "Restart must replace stale session"
+                assert app.Workflow(root, CloudRunner()).settings()["ui"]["theme"] == "light"
+                assert media.read_bytes() == b"existing photo"
+            finally:
+                stop_process(restarted)
+            if os.name != "nt":
+                assert not descriptor.exists(), "Graceful shutdown must remove session descriptor"
+        finally:
+            stop_process(second)
+    finally:
+        stop_process(first)
+print("PASS: simultaneous duplicate launch, valid session reuse, crash recovery, saved media and settings preserved.")
