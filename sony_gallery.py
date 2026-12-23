@@ -867,6 +867,10 @@ class AirMTP:
 
 
 
+class InstanceAlreadyRunning(RuntimeError):
+    """The media folder is locked by another process."""
+
+
 class Workflow:
     """Local network recovery and explicitly authorised file-only cloud queue."""
     DEFAULTS = {"manage_wifi": True, "manage_vpn": True, "restore_after": True,
@@ -951,7 +955,7 @@ class Workflow:
                     fcntl.flock(self.instance_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except OSError:
                 self.instance_lock.close()
-                raise RuntimeError("Another Sony Photo Picker is running for this folder. Close it first.")
+                raise InstanceAlreadyRunning("Another Sony Photo Picker is running for this folder. Close it first.")
         if self.db_path.is_symlink():
             raise ValueError("Workflow database must not be a symlink.")
         with self.db() as db:
@@ -1927,6 +1931,9 @@ class Handler(BaseHTTPRequestHandler):
         if not tail:
             self.reply(PAGE.encode(), "text/html; charset=utf-8")
             return
+        if tail == "session-status":
+            self.json_reply({"app": "sony-media-picker", "folder": str(self.server.state.output)})
+            return
         library_match=re.fullmatch(r"library-file/([a-f0-9]{64})/(thumb|view|file)", tail)
         if library_match:
             self.serve_library(*library_match.groups())
@@ -2052,6 +2059,69 @@ class Handler(BaseHTTPRequestHandler):
         # Don't print session token or image URLs.
         pass
 
+SESSION_FILENAME = ".sony-picker-session.json"
+
+
+def read_session(output):
+    """Read only a private, local session descriptor; never follow redirects."""
+    path = output / SESSION_FILENAME
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        info = path.stat()
+        if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            return None
+        with path.open(encoding="utf-8") as f:
+            record = json.loads(f.read(4096))
+        url = record["url"]
+        match = re.fullmatch(r"http://127[.]0[.]0[.]1:([0-9]{1,5})/[A-Za-z0-9_-]{32}/", url)
+        if not match or not 1 <= int(match[1]) <= 65535:
+            return None
+        return url
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def find_running_session(output, timeout=5):
+    """Allow a simultaneous first launch time to publish and start serving."""
+    deadline = time.monotonic() + timeout
+    while True:
+        url = read_session(output)
+        if url:
+            try:
+                with OPENER.open(url + "session-status", timeout=0.5) as response:
+                    data = json.loads(response.read(4096))
+                if data == {"app": "sony-media-picker", "folder": str(output)}:
+                    return url
+            except (OSError, ValueError):
+                pass
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
+
+
+def publish_session(output, url):
+    path = output / SESSION_FILENAME
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=output, delete=False) as f:
+            tmp = Path(f.name)
+            json.dump({"url": url}, f)
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+
+
+def remove_session(output, url):
+    # Only remove our own record, while still holding the database lock.
+    if read_session(output) == url:
+        try:
+            (output / SESSION_FILENAME).unlink()
+        except OSError:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="Browse Sony JPEGs or import original media through AirMTP.")
     parser.add_argument("--address", default="", help="Camera IPv4 address; default auto-detect.")
@@ -2066,24 +2136,47 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     state = State(output, args.address, args.port)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.state = state
-    server.prefix = "/" + secrets.token_urlsafe(24) + "/"
-    url = f"http://127.0.0.1:{server.server_port}{server.prefix}"
-    print(f"Open this address in your laptop browser:\n{url}\nKeep this terminal open. Ctrl+C to exit.", flush=True)
-    if not args.no_browser:
-        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+    server = None
+    url = None
     def terminate(signum,frame):
         raise KeyboardInterrupt()
     signal.signal(signal.SIGTERM,terminate)
     try:
+        # Acquire the existing per-folder lock before opening any UI.
+        try:
+            state.workflow
+        except InstanceAlreadyRunning:
+            existing = find_running_session(state.output)
+            if existing is None:
+                print("Sony Media Picker is already running for this folder, but its session could not be reached. Finish any transfers and close the previous app terminal before trying again.", file=sys.stderr, flush=True)
+                return 1
+            print(f"Sony Media Picker is already running. Reusing:\n{existing}", flush=True)
+            if not args.no_browser:
+                webbrowser.open(existing)
+            return 0
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.state = state
+        server.prefix = "/" + secrets.token_urlsafe(24) + "/"
+        url = f"http://127.0.0.1:{server.server_port}{server.prefix}"
+        publish_session(state.output, url)
+        print(f"Open this address in your laptop browser:\n{url}\nKeep this terminal open. Ctrl+C to exit.", flush=True)
+        if not args.no_browser:
+            threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"Cannot start Sony Media Picker: {exc}", file=sys.stderr, flush=True)
+        return 1
     finally:
-        server.server_close()
+        if server is not None:
+            server.server_close()
         if state._workflow is not None:
+            if url is not None:
+                remove_session(state.output, url)
             state._workflow.shutdown()
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
