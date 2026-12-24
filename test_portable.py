@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
 print("PASS: manual network guard, confirmation, AirMTP manual restore, guided Drive setup and secret-free status.")
 
 with tempfile.TemporaryDirectory() as tmp:
-    root=Path(tmp)
+    root=Path(tmp).resolve()
     flow=app.Workflow(root / "media",CloudRunner())
     flow.configure({"remote":"gdrive","ui":{"setup_complete":True,"theme":"light","accent":"blue","tile":300,"mode":"airmtp","range":"week","date_folders":True}})
     reopened=app.Workflow(root / "media",CloudRunner())
