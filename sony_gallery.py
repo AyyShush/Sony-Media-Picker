@@ -39,6 +39,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from dji_wireless import DjiCamera, engine_ready
 
 SERVICE = "urn:schemas-upnp-org:service:ContentDirectory:1"
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -454,7 +455,7 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 <main>
 <section class="quick-start" aria-label="Connect camera">
 <div class="import-title"><div><h2>Import from camera</h2><p class="hint" id="modeSetupSummary">Choose a mode. Save its setup once, reuse it next time.</p></div><button id="editModeSetup">Setup guide</button></div><div class="quick-stages" id="quickStages" hidden><div id="stageConnect" class="stage active"><b>1. Connect</b><span id="stageConnection">Choose a transfer method</span></div><div id="stageChoose" class="stage"><b>2. Choose files</b><span id="stageSelection">Select the photos you want</span></div><div id="stageSave" class="stage"><b>3. Save &amp; back up</b><span id="stageDestination">Save on this computer</span></div></div>
-<div class="quick-connect"><div><label class="fieldlabel" for="transferMode">Transfer mode</label><select id="transferMode"><option value="smartphone">JPEG photos · select before transfer</option><option value="airmtp">RAW and videos · receive originals</option><option value="inbox">Originals inbox · offline</option></select><p class="hint" id="modeHelp" aria-live="polite"></p></div></div><section id="airPanel" class="inline-air-options" hidden>
+<div class="quick-connect"><div><label class="fieldlabel" for="transferMode">Transfer mode</label><select id="transferMode"><option value="smartphone">JPEG photos · select before transfer</option><option value="airmtp">RAW and videos · receive originals</option><option value="inbox">Originals inbox · offline</option><option value="dji">DJI Osmo · wireless</option></select><p class="hint" id="modeHelp" aria-live="polite"></p></div></div><section id="djiPanel" class="inline-air-options" hidden><p id="djiReady" class="hint">Checking optional DJI engine…</p><button id="djiScan">Discover DJI cameras</button><label class="fieldlabel" for="djiDevice">Camera</label><select id="djiDevice"><option value="">Scan for cameras first</option></select><p class="hint">Turn on the Osmo, enable laptop Bluetooth and Wi-Fi, close DJI Mimo, then approve pairing on the camera when prompted. The engine joins the camera Wi-Fi automatically.</p></section><section id="airPanel" class="inline-air-options" hidden>
 <h3>Choose originals to receive</h3><p class="hint">These files arrive in the inbox first. Pick what to keep after the transfer.</p>
 <div class="workflow-grid"><div><details><summary>Advanced camera settings</summary><label class="workflow-label" for="airPath">AirMTP script (optional)</label><input id="airPath" placeholder="~/airmtp/airmtp.py"><label class="workflow-label" for="airIP">Camera IP (auto discovery)</label><input id="airIP" placeholder="auto" value="auto"></details></div>
 <div><label class="workflow-label" for="airDatePreset">Which dates?</label><select id="airDatePreset"><option value="week">Last 7 days (recommended)</option><option value="month">Last 30 days</option><option value="all">All dates</option><option value="custom">Custom dates</option></select><div class="range" id="airCustomDates" hidden><label>From<input id="airStart" type="date"></label><label>To<input id="airEnd" type="date"></label></div>
@@ -502,7 +503,7 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 <div class="prefs-grid">
 <label>Theme<select id="prefTheme"><option value="system">Match system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
 <label>Accent colour<select id="prefAccent"><option value="amber">Amber</option><option value="blue">Blue</option><option value="green">Green</option></select></label>
-<label>Default transfer method<select id="prefMode"><option value="smartphone">Photos (JPEG)</option><option value="airmtp">Originals (RAW/video)</option><option value="inbox">Previous imports</option></select></label>
+<label>Default transfer method<select id="prefMode"><option value="smartphone">Photos (JPEG)</option><option value="airmtp">Originals (RAW/video)</option><option value="inbox">Previous imports</option><option value="dji">DJI Osmo wireless</option></select></label>
 <label>Default capture dates<select id="prefRange"><option value="all">All dates</option><option value="latest">Latest date</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">Last 7 days</option><option value="month">Last 30 days</option><option value="unknown">Unknown date</option></select></label>
 <label>Default sorting<select id="prefSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Filename A–Z</option><option value="namedesc">Filename Z–A</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option><option value="selected">Selected first</option></select></label>
 <label>Default file type<select id="prefMedia"><option value="all">All media</option><option value="jpeg">JPEG</option><option value="raw">RAW</option><option value="video">Video</option><option value="other">Other images</option></select></label>
@@ -537,7 +538,7 @@ dialog{max-width:96vw;width:min(1180px,96vw);max-height:94vh;border:1px solid #4
 <dialog id="localDialog"><div class="local-dialog-inner"><div class="queue-heading"><div><h3>Add saved media</h3><p class="hint">Only files already saved in the import folder. AirMTP inbox files are excluded.</p></div><button id="localClose">Close</button></div><input id="localSearch" type="search" placeholder="Search local files"><div class="queue-heading"><button id="localAll">Select this page</button><button id="localClear">Clear selection</button><span id="localTotal" class="hint"></span></div><div class="local-list" id="localList"></div><div class="queue-heading"><button id="localPrev">Previous</button><span class="hint" id="localPage"></span><button id="localNext">Next</button></div><div id="localMessage" class="hint" role="status"></div><div class="queue-heading"><span id="localSelected" class="hint"></span><span class="spacer"></span><button class="primary" id="localAdd">Add selected to queue</button></div></div></dialog>
 <dialog id="setupWizard" class="setup-wizard" aria-labelledby="wizardTitle"><div class="wizard-inner">
 <div class="wizard-head"><div><p class="hint" id="wizardProgress">Step 1 of 3</p><h2 id="wizardTitle">Set up your camera</h2></div><button id="wizardSkip" class="quiet">Cancel / skip</button></div>
-<section id="wizardCheck"><label for="wizardMode">What do you want to import?</label><select id="wizardMode"><option value="smartphone">JPEG photos (choose on laptop)</option><option value="airmtp">Originals (RAW and video)</option><option value="inbox">Previously imported originals (offline)</option></select><p id="wizardCameraHelp" class="notice"></p><details class="wizard-deps"><summary>Check optional tools and network</summary><div class="wizard-checks"><div><b>Python app</b><span class="ready" id="wizardPython">Ready</span></div><div><b>AirMTP</b><span id="wizardAir">Checking…</span></div><div><b>Cloud backup (rclone)</b><span id="wizardRclone">Checking…</span></div><div><b>Wi-Fi and VPN controls</b><span id="wizardNetwork">Checking…</span></div></div><p id="wizardInstall" class="hint"></p><button id="wizardRefresh">Check again</button></details></section>
+<section id="wizardCheck"><label for="wizardMode">What do you want to import?</label><select id="wizardMode"><option value="smartphone">JPEG photos (choose on laptop)</option><option value="airmtp">Originals (RAW and video)</option><option value="inbox">Previously imported originals (offline)</option><option value="dji">DJI Osmo wireless (photos and videos)</option></select><p id="wizardCameraHelp" class="notice"></p><details class="wizard-deps"><summary>Check optional tools and network</summary><div class="wizard-checks"><div><b>Python app</b><span class="ready" id="wizardPython">Ready</span></div><div><b>AirMTP</b><span id="wizardAir">Checking…</span></div><div><b>DJI wireless</b><span id="wizardDji">Checking…</span></div><div><b>Cloud backup (rclone)</b><span id="wizardRclone">Checking…</span></div><div><b>Wi-Fi and VPN controls</b><span id="wizardNetwork">Checking…</span></div></div><p id="wizardInstall" class="hint"></p><button id="wizardRefresh">Check again</button></details></section>
 <section id="wizardCamera" hidden>
 <div id="wizardAirOptions"><label for="wizardDates">Which originals should be received by default?</label><select id="wizardDates"><option value="week">Last 7 days</option><option value="month">Last 30 days</option><option value="all">All dates</option><option value="custom">Custom date range</option></select><div class="range" id="wizardCustomDates" hidden><label>From<input id="wizardFrom" type="date"></label><label>To<input id="wizardTo" type="date"></label></div><div class="wizard-types"><label class="checkline"><input id="wizardJpeg" type="checkbox">JPEG</label><label class="checkline"><input id="wizardRaw" type="checkbox">RAW</label><label class="checkline"><input id="wizardVideo" type="checkbox">Videos</label><label class="checkline"><input id="wizardOther" type="checkbox">Other images</label></div></div>
 <div id="wizardJpegOptions"><label for="wizardRange">Default gallery date filter</label><select id="wizardRange"><option value="all">All dates</option><option value="latest">Latest date</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">Last 7 days</option><option value="month">Last 30 days</option><option value="unknown">Unknown date</option></select><p class="hint">Choose individual photos after connecting.</p></div>
@@ -567,25 +568,25 @@ function compareDate(a,b,asc=false){if(!a.day&&!b.day)return compareName(a,b);if
 function getFiltered(){const q=$('search').value.trim().toLowerCase(), sf=$('savedFilter').value;const rows=photos.filter(p=>dateMatch(p)&&(!$('mediaFilter').value||$('mediaFilter').value==='all'||(p.media||'jpeg')===$('mediaFilter').value)&&p.name.toLowerCase().includes(q)&&(sf==='all'||(sf==='new'&&p.import_status==='new')||(sf==='saved'&&p.import_status==='saved')||(sf==='match'&&p.import_status==='match')||(sf==='selected'&&picked.has(p.id))));const sort=$('sort').value;rows.sort((a,b)=>{if(sort==='oldest')return compareDate(a,b,true);if(sort==='name')return compareName(a,b);if(sort==='namedesc')return compareName(b,a);if(sort==='largest'||sort==='smallest'){if(!a.size&&b.size)return 1;if(a.size&&!b.size)return -1;return (sort==='largest'?b.size-a.size:a.size-b.size)||compareName(a,b)}if(sort==='selected')return Number(picked.has(b.id))-Number(picked.has(a.id))||compareDate(a,b);return compareDate(a,b)});if($('group').checked)rows.sort((a,b)=>{if(!a.day&&!b.day)return 0;if(!a.day)return 1;if(!b.day)return -1;return sort==='oldest'?a.day.localeCompare(b.day):b.day.localeCompare(a.day)});return rows}
 function updateDates(){latestDay=dates()[0]||'';const counts=new Map();for(const p of photos)if(p.day)counts.set(p.day,(counts.get(p.day)||0)+1);document.querySelectorAll('.date-option').forEach(b=>{b.classList.toggle('active',b.dataset.range===range);b.setAttribute('aria-pressed',String(b.dataset.range===range));b.querySelector('.n').textContent=b.dataset.range==='custom'?'':photos.filter(p=>dateMatch(p,b.dataset.range)).length});$('customRange').hidden=range!=='custom';const recent=$('recentDates');recent.replaceChildren();for(const day of [...counts.keys()].sort().reverse().slice(0,12)){let b=document.createElement('button');b.classList.toggle('active',range==='day'&&rangeDay===day);b.setAttribute('aria-pressed',String(range==='day'&&rangeDay===day));b.append(document.createTextNode(prettyDay(day)),Object.assign(document.createElement('span'),{textContent:counts.get(day)}));b.onclick=()=>{range='day';rangeDay=day;filterChanged()};recent.append(b)}if(!counts.size)recent.textContent=connected?'No capture dates reported.':'Connect to view dates.'}
 function badge(p){return p.import_status==='saved'?'Saved':p.import_status==='match'?'Possible match':''}
-function updateSelection(){ updateQuick(); $('download').textContent=$('queueUploads').checked?'Save & queue backup':currentMode==='airmtp'?'Save selected originals':'Save selected photos'; $('transferMode').disabled=busy; for(const id of ['airPath','airIP','airStart','airEnd','airJpeg','airRaw','airVideo','airOther','airDatePreset'])$(id).disabled=busy;const selected=photos.filter(p=>picked.has(p.id)), visibleCount=filtered.filter(p=>picked.has(p.id)).length, hidden=selected.length-visibleCount;const estimate=sizeEstimate(selected);$('selected').textContent=selected.length+' photo'+(selected.length===1?'':'s')+' selected'+(estimate?' · '+estimate:'')+(hidden?' · '+hidden+' outside filter':'');$('folder').textContent='Destination: '+folder+($('dateFolders').checked?'/[capture date]':'');$('download').disabled=busy||!connected||!selected.length;$('clear').disabled=busy||!selected.length;$('all').disabled=busy||!filtered.length||visibleCount===filtered.length;$('unselect').disabled=busy||!visibleCount;$('invert').disabled=busy||!filtered.length;$('connect').disabled=busy;$('address').disabled=busy;$('dateFolders').disabled=busy;$('toggle').disabled=busy;$('toggle').textContent=picked.has(previewId)?'Deselect':'Select';document.querySelectorAll('.choose').forEach(c=>{c.checked=picked.has(+c.dataset.id);c.disabled=busy;c.closest('.tile').classList.toggle('selected',c.checked)});document.querySelectorAll('.group-select').forEach(b=>{const list=filtered.filter(p=>(p.day||'')===b.dataset.day);const selected=list.every(p=>picked.has(p.id));b.textContent=selected?'Deselect date':'Select date';b.disabled=busy})}
+function updateSelection(){ updateQuick(); $('download').textContent=$('queueUploads').checked?'Save & queue backup':['airmtp','dji'].includes(currentMode)?'Save selected originals':'Save selected photos'; $('transferMode').disabled=busy;$('djiScan').disabled=busy;$('djiDevice').disabled=busy; for(const id of ['airPath','airIP','airStart','airEnd','airJpeg','airRaw','airVideo','airOther','airDatePreset'])$(id).disabled=busy;const selected=photos.filter(p=>picked.has(p.id)), visibleCount=filtered.filter(p=>picked.has(p.id)).length, hidden=selected.length-visibleCount;const estimate=sizeEstimate(selected);$('selected').textContent=selected.length+' file'+(selected.length===1?'':'s')+' selected'+(estimate?' · '+estimate:'')+(hidden?' · '+hidden+' outside filter':'');$('folder').textContent='Destination: '+folder+($('dateFolders').checked?'/[capture date]':'');$('download').disabled=busy||!connected||!selected.length;$('clear').disabled=busy||!selected.length;$('all').disabled=busy||!filtered.length||visibleCount===filtered.length;$('unselect').disabled=busy||!visibleCount;$('invert').disabled=busy||!filtered.length;$('connect').disabled=busy;$('address').disabled=busy;$('dateFolders').disabled=busy;$('toggle').disabled=busy;$('toggle').textContent=picked.has(previewId)?'Deselect':'Select';document.querySelectorAll('.choose').forEach(c=>{c.checked=picked.has(+c.dataset.id);c.disabled=busy;c.closest('.tile').classList.toggle('selected',c.checked)});document.querySelectorAll('.group-select').forEach(b=>{const list=filtered.filter(p=>(p.day||'')===b.dataset.day);const selected=list.every(p=>picked.has(p.id));b.textContent=selected?'Deselect date':'Select date';b.disabled=busy})}
 function selectionChanged(){if($('savedFilter').value==='selected'||$('sort').value==='selected'){render()}else updateSelection()}
 function pick(id,checked,shift=false){if(busy)return;if(shift&&lastPick!==null){const a=filtered.findIndex(x=>x.id===lastPick),b=filtered.findIndex(x=>x.id===id);if(a>=0&&b>=0){for(const p of filtered.slice(Math.min(a,b),Math.max(a,b)+1))checked?picked.add(p.id):picked.delete(p.id)}else checked?picked.add(id):picked.delete(id)}else checked?picked.add(id):picked.delete(id);lastPick=id;selectionChanged()}
 function photoUrl(p,kind){return 'photo/'+p.id+'/'+kind+'?v='+sequence}
-function tileFor(p){const tile=document.createElement('article');tile.className='tile'+(p.import_status==='saved'?' saved':'');const view=document.createElement('button');view.className='photo-button';view.setAttribute('aria-label','Preview '+p.name);const img=document.createElement('img');img.className='photo';img.loading='lazy';img.decoding='async';img.src=photoUrl(p,'thumb');img.alt=p.name;if(p.previewable===false){const placeholder=document.createElement('span');placeholder.className='photo';placeholder.style.cssText='display:flex;align-items:center;justify-content:center;background:#19212e;color:#c4d2e8;font-size:26px;font-weight:bold';placeholder.textContent=p.quality;view.append(placeholder);view.title='Original file: select to save';view.onclick=()=>pick(p.id,!picked.has(p.id));}else{view.append(img);view.onclick=()=>openPreview(p);}img.onerror=()=>{view.title='Thumbnail unavailable. Click to try a larger preview.'};const mark=badge(p);if(mark){const b=document.createElement('span');b.className='photo-badge'+(p.import_status==='match'?' match':'');b.textContent=mark;view.append(b)}const check=document.createElement('input');check.type='checkbox';check.className='choose';check.dataset.id=p.id;check.setAttribute('aria-label','Select '+p.name);check.onclick=e=>pick(p.id,check.checked,e.shiftKey);const info=document.createElement('div');info.className='info';const name=document.createElement('span');name.className='name';name.textContent=p.name;name.title=p.name;const meta=document.createElement('span');meta.className='meta';const time=p.date&&p.date.includes('T')?p.date.split('T')[1].slice(0,5):'';meta.textContent=[$('group').checked?time:p.day||'Unknown date',p.quality,fileSize(p.size)].filter(Boolean).join(' · ');info.append(name,meta);tile.append(view,check,info);return tile}
+function tileFor(p){const tile=document.createElement('article');tile.className='tile'+(p.import_status==='saved'?' saved':'');const view=document.createElement('button');view.className='photo-button';view.setAttribute('aria-label','Preview '+p.name);const img=document.createElement('img');img.className='photo';img.loading='lazy';img.decoding='async';img.src=photoUrl(p,'thumb');img.alt=p.name;if(p.previewable===false&&!p.thumb_available){const placeholder=document.createElement('span');placeholder.className='photo';placeholder.style.cssText='display:flex;align-items:center;justify-content:center;background:#19212e;color:#c4d2e8;font-size:26px;font-weight:bold';placeholder.textContent=p.quality;view.append(placeholder);view.title='Original file: select to save';view.onclick=()=>pick(p.id,!picked.has(p.id));}else{view.append(img);view.onclick=()=>openPreview(p);}img.onerror=()=>{view.title='Thumbnail unavailable. Click to try a larger preview.'};const mark=badge(p);if(mark){const b=document.createElement('span');b.className='photo-badge'+(p.import_status==='match'?' match':'');b.textContent=mark;view.append(b)}const check=document.createElement('input');check.type='checkbox';check.className='choose';check.dataset.id=p.id;check.setAttribute('aria-label','Select '+p.name);check.onclick=e=>pick(p.id,check.checked,e.shiftKey);const info=document.createElement('div');info.className='info';const name=document.createElement('span');name.className='name';name.textContent=p.name;name.title=p.name;const meta=document.createElement('span');meta.className='meta';const time=p.date&&p.date.includes('T')?p.date.split('T')[1].slice(0,5):'';meta.textContent=[$('group').checked?time:p.day||'Unknown date',p.quality,fileSize(p.size)].filter(Boolean).join(' · ');info.append(name,meta);tile.append(view,check,info);return tile}
 function render(){filtered=getFiltered();const shown=filtered.slice(0,limit);const gallery=$('gallery');gallery.replaceChildren();const groups=new Map();for(const p of shown){const key=$('group').checked?(p.day||''):'__flat';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}for(const [day,list] of groups){const section=document.createElement('section');section.className='section';if(day!=='__flat'){const row=document.createElement('div');row.className='sectionhead';const header=document.createElement('h3');header.textContent=prettyDay(day);const count=document.createElement('span');count.className='sectioncount';const matches=filtered.filter(p=>(p.day||'')===day);count.textContent=matches.length+' photo'+(matches.length===1?'':'s');header.append(count);const select=document.createElement('button');select.className='group-select quiet';select.dataset.day=day;select.onclick=()=>{if(busy)return;const subset=filtered.filter(p=>(p.day||'')===day);const remove=subset.every(p=>picked.has(p.id));for(const p of subset)remove?picked.delete(p.id):picked.add(p.id);selectionChanged()};row.append(header,select);section.append(row)}const grid=document.createElement('div');grid.className='grid';for(const p of list)grid.append(tileFor(p));section.append(grid);gallery.append(section)}$('heading').textContent=range==='day'?prettyDay(rangeDay):dateLabels[range];$('count').textContent=connected?filtered.length+' of '+photos.length+' photos · '+photos.filter(p=>p.import_status==='saved').length+' saved'+(photos.some(p=>p.import_status==='match')?' · '+photos.filter(p=>p.import_status==='match').length+' possible matches':''):'Connect your camera to browse your photos.';$('shown').textContent=shown.length<filtered.length?'Showing '+shown.length+' of '+filtered.length:'';$('more').hidden=shown.length>=filtered.length;$('more').textContent='Show '+Math.min(160,filtered.length-shown.length)+' more photos';$('empty').hidden=!!shown.length||!connected;$('gallerySummary').hidden=!connected&&!busy;$('emptyTitle').textContent=connected?'No photos match these filters':'Your photos will appear here';$('emptyText').textContent=connected?'Try another capture date or reset the filters.':'Browse thumbnails and preview images before choosing what to save.';updateSelection()}
 function filterChanged(){limit=160;lastPick=null;updateDates();render()}
-function showPreview(p,kind='preview'){previewId=p.id;if(p.previewable===false){$('preview').removeAttribute('src');$('preview').alt='No preview for '+p.name;$('previewTitle').textContent=p.name;$('previewMeta').textContent=p.quality+' original · '+fileSize(p.size);$('original').disabled=true;const idx=filtered.findIndex(x=>x.id===p.id);$('prev').disabled=idx<=0;$('next').disabled=idx>=filtered.length-1;updateSelection();return;}$('previewTitle').textContent=p.name;const idx=filtered.findIndex(x=>x.id===p.id);$('previewPosition').textContent=idx>=0?(idx+1)+' of '+filtered.length:'Outside current filter';$('preview').alt=p.name;$('preview').onerror=()=>{$('previewMeta').textContent='Preview unavailable. Try the other preview size or refresh the camera connection.'};$('preview').src=photoUrl(p,kind);$('previewMeta').textContent=[p.date||'Unknown capture date',p.quality,fileSize(p.size),badge(p)].filter(Boolean).join(' · ');$('original').disabled=kind==='full';$('original').textContent=kind==='full'?'Full-res requested':'Full-res preview';$('prev').disabled=idx<=0;$('next').disabled=idx<0||idx>=filtered.length-1;updateSelection()}
+function showPreview(p,kind='preview'){previewId=p.id;if(p.previewable===false){if(p.thumb_available)$('preview').src=photoUrl(p,'thumb');else $('preview').removeAttribute('src');$('preview').alt='Save original to play or view '+p.name;$('previewTitle').textContent=p.name;$('previewMeta').textContent=p.quality+' original · '+fileSize(p.size);$('original').disabled=true;const idx=filtered.findIndex(x=>x.id===p.id);$('prev').disabled=idx<=0;$('next').disabled=idx>=filtered.length-1;updateSelection();return;}$('previewTitle').textContent=p.name;const idx=filtered.findIndex(x=>x.id===p.id);$('previewPosition').textContent=idx>=0?(idx+1)+' of '+filtered.length:'Outside current filter';$('preview').alt=p.name;$('preview').onerror=()=>{$('previewMeta').textContent='Preview unavailable. Try the other preview size or refresh the camera connection.'};$('preview').src=photoUrl(p,kind);$('previewMeta').textContent=[p.date||'Unknown capture date',p.quality,fileSize(p.size),badge(p)].filter(Boolean).join(' · ');$('original').disabled=kind==='full';$('original').textContent=kind==='full'?'Full-res requested':'Full-res preview';$('prev').disabled=idx<=0;$('next').disabled=idx<0||idx>=filtered.length-1;updateSelection()}
 function openPreview(p){showPreview(p);if(!$('modal').open)$('modal').showModal()}
 function movePreview(step){const i=filtered.findIndex(p=>p.id===previewId);if(i>=0&&filtered[i+step])showPreview(filtered[i+step])}
 $('prev').onclick=()=>movePreview(-1);$('next').onclick=()=>movePreview(1);$('original').onclick=()=>{const p=photos.find(p=>p.id===previewId);if(p)showPreview(p,'full')};$('close').onclick=()=>$('modal').close();$('toggle').onclick=()=>pick(previewId,!picked.has(previewId));
 document.addEventListener('keydown',e=>{if(!$('modal').open)return;if(e.key==='ArrowLeft'){e.preventDefault();movePreview(-1)}else if(e.key==='ArrowRight'){e.preventDefault();movePreview(1)}else if(e.code==='Space'&&!e.repeat){e.preventDefault();pick(previewId,!picked.has(previewId))}});$('modal').addEventListener('close',()=>{ $('preview').removeAttribute('src');previewId=null});
 document.querySelectorAll('.date-option').forEach(b=>b.onclick=()=>{range=b.dataset.range;filterChanged()});for(const id of ['fromDate','toDate','savedFilter','group','sort'])$(id).onchange=filterChanged;$('search').oninput=filterChanged;$('tileSize').oninput=e=>document.documentElement.style.setProperty('--tile',e.target.value+'px');$('dateFolders').onchange=updateSelection;$('more').onclick=()=>{limit+=160;render()};$('all').onclick=()=>{filtered.forEach(p=>picked.add(p.id));selectionChanged()};$('unselect').onclick=()=>{filtered.forEach(p=>picked.delete(p.id));selectionChanged()};$('invert').onclick=()=>{filtered.forEach(p=>picked.has(p.id)?picked.delete(p.id):picked.add(p.id));selectionChanged()};$('clear').onclick=()=>{picked.clear();selectionChanged()};$('reset').onclick=()=>{$('mediaFilter').value='all';range='all';rangeDay='';$('fromDate').value='';$('toDate').value='';$('savedFilter').value='all';$('mediaFilter').value='all';$('search').value='';$('sort').value='newest';$('group').checked=true;filterChanged()};
-$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&lastSystem?.vpn?.state!=='disconnected'&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&$('airDatePreset').value==='all'&&!confirm('Import every matching file from the card to the local inbox? This can use substantial disk space.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;if(mode==='airmtp'){importDismissed=false;renderImportActivity({active:true,stage:'Preparing network and AirMTP'});}$('connect').disabled=true;connected=false;photos=[];picked.clear();sequence++;limit=160;applyGalleryDefaults();$('search').value='';connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. See live activity above.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');if(mode==='airmtp')renderImportActivity({...(workStatus?.import_activity||{}),active:false,stage:'Import failed',error:e.message})}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
+$('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode==='dji'&&!$('djiDevice').value){notice('Discover and choose your DJI camera first.','error');return}if(mode==='dji'&&!confirm('Allow the DJI engine to pair and switch this laptop to the camera Wi-Fi? Internet may temporarily disconnect.'))return;if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(mode!=='inbox'&&prefs().manage_vpn&&lastSystem?.vpn?.state!=='disconnected'&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&$('airDatePreset').value==='all'&&!confirm('Import every matching file from the card to the local inbox? This can use substantial disk space.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;if(['airmtp','dji'].includes(mode)){importDismissed=false;renderImportActivity({active:true,mode,stage:mode==='dji'?'Preparing DJI wireless':'Preparing network and AirMTP'});}$('connect').disabled=true;connected=false;photos=[];picked.clear();sequence++;limit=160;applyGalleryDefaults();$('search').value='';connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. See live activity above.':mode==='inbox'?'Opening local originals…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,dji_address:$('djiDevice').value,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';connected=true;connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');if(['airmtp','dji'].includes(mode))renderImportActivity({...(workStatus?.import_activity||{}),active:false,stage:'Import failed',error:e.message})}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
 $('address').addEventListener('keydown',e=>{if(e.key==='Enter'&&!busy)$('connect').click()});
 $('cancel').onclick=()=>{stop=true;$('cancel').disabled=true;$('cancel').textContent='Stopping…'};
 $('download').onclick=async()=>{if(busy)return;const rows=photos.filter(p=>picked.has(p.id));if($('queueUploads').checked&&!$('remoteProfile').value){openPanel('workflowPanel');workMessage('Choose or connect a cloud destination, or choose This computer only.',true);return;}if(!rows.length)return;const outside=rows.filter(p=>!filtered.some(f=>f.id===p.id)).length;if(outside&&!confirm('Download all '+rows.length+' selected photos, including '+outside+' outside the current filter?'))return;busy=true;stop=false;updateSelection();const bar=$('progress');$('progressWrap').hidden=false;bar.max=rows.length;bar.value=0;$('progressText').textContent='0 / '+rows.length;$('cancel').hidden=false;$('cancel').disabled=false;$('cancel').textContent='Stop after current';let failures=[],warnings=[],done=0,saved=0,bytes=0;const start=performance.now(),dateFolders=$('dateFolders').checked,queueUpload=$('queueUploads').checked;workflowButtons();try{await savePrefs()}catch(e){busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;updateSelection();workflowButtons();notice(e.message,'error');return}
 for(const p of rows){if(stop)break;notice('Downloading '+(done+1)+' of '+rows.length+': '+p.name);try{const result=await api('save',{id:p.id,date_folders:dateFolders,queue_upload:queueUpload});p.import_status='saved';picked.delete(p.id);saved++;bytes+=result.bytes||0;if(result.warning)warnings.push(result.warning)}catch(e){failures.push(p.name+': '+e.message)}done++;bar.value=done;const speed=bytes/Math.max(1,(performance.now()-start)/1000);$('progressText').textContent=done+' / '+rows.length+(speed?' · '+fileSize(speed)+'/s avg':'');updateSelection()}
-if(currentMode==='smartphone'&&$('restoreAfter').checked&&(saved>0||stop)&&!workStatus?.manual_network){notice('Local downloads complete. Restoring internet and NordVPN…');try{await restoreInternet()}catch(e){warnings.push('Restore internet: '+e.message);workMessage(e.message,true)}}busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;render();workflowButtons();await pollWorkflow();const rest=rows.length-done;if(workStatus?.manual_network&&currentMode==='smartphone')warnings.push('Reconnect normal Wi-Fi and VPN, then click Confirm internet restored to allow uploads.');notice('Saved '+saved+' of '+rows.length+' photos'+(bytes?' ('+fileSize(bytes)+')':'')+'.'+(rest?' Stopped with '+rest+' remaining.':'')+(failures.length?'\n'+failures.join('\n'):'')+(warnings.length?'\n'+[...new Set(warnings)].join('\n'):''),failures.length||warnings.length?'error':'success')};
+if(['smartphone','dji'].includes(currentMode)&&$('restoreAfter').checked&&(saved>0||stop)&&(!workStatus?.manual_network||currentMode==='dji')){notice('Local downloads complete. Restoring internet and NordVPN…');try{await restoreInternet()}catch(e){warnings.push('Restore internet: '+e.message);workMessage(e.message,true)}}busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;render();workflowButtons();await pollWorkflow();const rest=rows.length-done;if(workStatus?.manual_network&&['smartphone','dji'].includes(currentMode))warnings.push('Reconnect normal Wi-Fi and VPN, then click Confirm internet restored to allow uploads.');notice('Saved '+saved+' of '+rows.length+' photos'+(bytes?' ('+fileSize(bytes)+')':'')+'.'+(rest?' Stopped with '+rest+' remaining.':'')+(failures.length?'\n'+failures.join('\n'):'')+(warnings.length?'\n'+[...new Set(warnings)].join('\n'):''),failures.length||warnings.length?'error':'success')};
 let systemLoaded=false,systemInFlight=false,pollInFlight=false,workStatus=null,configDirty=false;
 const workflowFields=['manageWifi','manageVpn','restoreAfter','cameraProfile','internetProfile','remoteProfile','remoteFolder','queueUploads','autoUpload'];
 function prefs(){return {manage_wifi:$('manageWifi').checked,manage_vpn:$('manageVpn').checked,restore_after:$('restoreAfter').checked,camera_uuid:$('cameraProfile').value,internet_uuid:$('internetProfile').value,remote:$('remoteProfile').value,remote_folder:$('remoteFolder').value.trim()||'Sony-A6000',queue_uploads:$('queueUploads').checked,auto_upload:$('autoUpload').checked,ui:collectUi()}}
@@ -597,13 +598,13 @@ let lastDriveReady='';
 function renderCloudSetup(d){const setup=d.cloud_setup||{};$('driveSetupStatus').textContent=setup.message||'';$('wizardDriveStatus').textContent=setup.message||'';$('wizardCloudSetup').disabled=busy||setup.state==='running'||Boolean(d.recovery||d.camera_active);$('connectDrive').disabled=busy||setup.state==='running'||Boolean(d.recovery||d.camera_active);$('testRemote').disabled=busy||Boolean(d.recovery||d.camera_active);$('manualHint').hidden=!d.manual_network;if(d.manual_network)$('restoreInternet').textContent='Confirm internet restored';if(setup.state==='ready'&&lastDriveReady!==setup.remote&&!systemInFlight){refreshSystem(true)}}
 $('connectDrive').onclick=async()=>{try{if(!confirm('Open Google sign-in to create a new limited-access rclone remote?'))return;await api('setup-drive',{name:$('driveName').value.trim()||'SonyDrive'});await pollWorkflow()}catch(e){$('driveSetupStatus').textContent=e.message}};
 $('testRemote').onclick=async()=>{try{$('driveSetupStatus').textContent='Checking remote…';const d=await api('test-remote',{remote:$('remoteProfile').value});$('driveSetupStatus').textContent=d.message}catch(e){$('driveSetupStatus').textContent=e.message}};
-async function refreshSystem(force=false){if(systemInFlight)return;systemInFlight=true;workflowButtons();try{const d=await api('system-status',{});const selected=(!systemLoaded||force&&!configDirty)?d.settings:prefs();const first=!uiLoaded;lastSystem=d;const ready=d.cloud_setup?.state==='ready'&&lastDriveReady!==d.cloud_setup.remote&&(d.remotes||[]).includes(d.cloud_setup.remote);if(ready){selected.remote=d.cloud_setup.remote;lastDriveReady=selected.remote;configDirty=true}const p=d.profiles||[];fillSelect($('cameraProfile'),p.filter(x=>x.kind==='wifi').map(x=>({value:x.uuid,label:x.name+(x.camera?' · DIRECT':'')})),selected.camera_uuid,'Auto-detect saved Sony DIRECT profile');fillSelect($('internetProfile'),p.filter(x=>!x.camera&&x.uuid!==selected.camera_uuid).map(x=>({value:x.uuid,label:x.name+' · '+x.kind})),selected.internet_uuid,'Remember current Wi-Fi automatically');fillSelect($('remoteProfile'),(d.remotes||[]).map(x=>({value:x,label:x})),selected.remote,'Choose an authorised remote');$('remoteFolder').value=selected.remote_folder||'Sony-A6000';$('manageWifi').checked=selected.manage_wifi;$('manageVpn').checked=selected.manage_vpn;$('restoreAfter').checked=selected.restore_after;$('queueUploads').checked=selected.queue_uploads;$('autoUpload').checked=selected.auto_upload;$('installHelp').textContent=d.rclone_installed===false?(d.platform==='win32'?'Install rclone with winget install Rclone.Rclone, then restart this app.':'Install rclone with your package manager (Debian: sudo apt install rclone), then refresh setup.'):'Existing remotes may be reused below.';$('systemLine').textContent=d.manual_network?'Manual network mode · use Wi-Fi and VPN controls in your operating system':(d.active?.length?'Active: '+d.active.map(x=>x.name).join(', '):'No active Wi-Fi/Ethernet profile reported')+' · NordVPN: '+(d.vpn?.state||'unknown')+(d.network_error?' · '+d.network_error:'');$('rcloneHint').textContent=d.rclone_error?'Rclone not ready: '+d.rclone_error:'Configure Google Drive using rclone config, then select your remote here.';systemLoaded=true;if(first)loadUi(selected.ui||{});wizardChecks(d);syncBackupChoice();syncLibraryDestination();applyWorkflow(d);if(first&&!uiCompleted&&!d.recovery&&!d.camera_active)showWizard();if(ready){workMessage('Google Drive is connected. Choose your backup option and save files.');if($('setupWizard').open){fillSelect($('wizardRemote'),(d.remotes||[]).map(x=>({value:x,label:x})),d.cloud_setup.remote,'Choose cloud account');wizardRender()}}if(d.recovery&&!connected)workMessage('A previous camera session needs restoration. Select the internet profile if needed, then click Restore internet.',true)}catch(e){workMessage(e.message,true)}finally{systemInFlight=false;workflowButtons()}}
+async function refreshSystem(force=false){if(systemInFlight)return;systemInFlight=true;workflowButtons();try{const d=await api('system-status',{});const selected=(!systemLoaded||force&&!configDirty)?d.settings:prefs();const first=!uiLoaded;lastSystem=d;$('djiReady').textContent=d.dji_available?'DJI engine ready':d.platform==='win32'?'Optional DJI engine not installed. See README for Windows setup.':'Optional DJI engine not installed. On Debian: bash install-dji.sh';const ready=d.cloud_setup?.state==='ready'&&lastDriveReady!==d.cloud_setup.remote&&(d.remotes||[]).includes(d.cloud_setup.remote);if(ready){selected.remote=d.cloud_setup.remote;lastDriveReady=selected.remote;configDirty=true}const p=d.profiles||[];fillSelect($('cameraProfile'),p.filter(x=>x.kind==='wifi').map(x=>({value:x.uuid,label:x.name+(x.camera?' · DIRECT':'')})),selected.camera_uuid,'Auto-detect saved Sony DIRECT profile');fillSelect($('internetProfile'),p.filter(x=>!x.camera&&x.uuid!==selected.camera_uuid).map(x=>({value:x.uuid,label:x.name+' · '+x.kind})),selected.internet_uuid,'Remember current Wi-Fi automatically');fillSelect($('remoteProfile'),(d.remotes||[]).map(x=>({value:x,label:x})),selected.remote,'Choose an authorised remote');$('remoteFolder').value=selected.remote_folder||'Sony-A6000';$('manageWifi').checked=selected.manage_wifi;$('manageVpn').checked=selected.manage_vpn;$('restoreAfter').checked=selected.restore_after;$('queueUploads').checked=selected.queue_uploads;$('autoUpload').checked=selected.auto_upload;$('installHelp').textContent=d.rclone_installed===false?(d.platform==='win32'?'Install rclone with winget install Rclone.Rclone, then restart this app.':'Install rclone with your package manager (Debian: sudo apt install rclone), then refresh setup.'):'Existing remotes may be reused below.';$('systemLine').textContent=d.manual_network?'Manual network mode · use Wi-Fi and VPN controls in your operating system':(d.active?.length?'Active: '+d.active.map(x=>x.name).join(', '):'No active Wi-Fi/Ethernet profile reported')+' · NordVPN: '+(d.vpn?.state||'unknown')+(d.network_error?' · '+d.network_error:'');$('rcloneHint').textContent=d.rclone_error?'Rclone not ready: '+d.rclone_error:'Configure Google Drive using rclone config, then select your remote here.';systemLoaded=true;if(first)loadUi(selected.ui||{});wizardChecks(d);syncBackupChoice();syncLibraryDestination();applyWorkflow(d);if(first&&!uiCompleted&&!d.recovery&&!d.camera_active)showWizard();if(ready){workMessage('Google Drive is connected. Choose your backup option and save files.');if($('setupWizard').open){fillSelect($('wizardRemote'),(d.remotes||[]).map(x=>({value:x,label:x})),d.cloud_setup.remote,'Choose cloud account');wizardRender()}}if(d.recovery&&!connected)workMessage('A previous camera session needs restoration. Select the internet profile if needed, then click Restore internet.',true)}catch(e){workMessage(e.message,true)}finally{systemInFlight=false;workflowButtons()}}
 async function pollWorkflow(){if(pollInFlight)return;pollInFlight=true;try{applyWorkflow(await api('workflow-status',queuePage()))}catch(e){workMessage('Workflow status unavailable: '+e.message,true)}finally{pollInFlight=false}}
 async function savePrefs(){const result=await api('configure',{preferences:prefs()});configDirty=false;return result}
 for(const id of workflowFields)$(id).onchange=()=>{configDirty=true;syncBackupChoice();updateSelection()};
 $('savePrefs').onclick=async()=>{try{await savePrefs();workMessage('Settings saved.');await pollWorkflow()}catch(e){workMessage(e.message,true)}};
 $('refreshSystem').onclick=()=>refreshSystem(true);
-async function restoreInternet(){const manual=Boolean(workStatus?.manual_network);if(manual&&!confirm('Have you reconnected normal internet Wi-Fi and restored your VPN if needed?'))throw Error('Internet restoration not confirmed. Uploads remain blocked.');const d=await api('restore',{internet_uuid:$('internetProfile').value,confirmed:manual});connected=currentMode==='airmtp'&&photos.length>0;connection(connected?'Local originals ready':'Internet restored','');$('connect').textContent=$('transferMode').value==='airmtp'?'Import originals':$('transferMode').value==='inbox'?'Open local inbox':'Connect camera';configDirty=false;workMessage(d.message);await refreshSystem(true);return d}
+async function restoreInternet(){const manual=Boolean(workStatus?.manual_network);if(manual&&currentMode==='dji')await api('dji-disconnect',{});if(manual&&!confirm('Have you reconnected normal internet Wi-Fi and restored your VPN if needed?'))throw Error('Internet restoration not confirmed. Uploads remain blocked.');const d=await api('restore',{internet_uuid:$('internetProfile').value,confirmed:manual});connected=currentMode==='airmtp'&&photos.length>0;connection(connected?'Local originals ready':'Internet restored','');$('connect').textContent=$('transferMode').value==='airmtp'?'Import originals':$('transferMode').value==='inbox'?'Open local inbox':'Connect camera';configDirty=false;workMessage(d.message);await refreshSystem(true);return d}
 $('restoreInternet').onclick=async()=>{if(busy)return;busy=true;updateSelection();workflowButtons();try{await savePrefs();await restoreInternet();notice('Internet connection restored. Reconnect camera to import more photos.','success')}catch(e){notice(e.message,'error');workMessage(e.message,true)}finally{busy=false;updateSelection();workflowButtons()}};
 $('retryUploads').onclick=async()=>{try{await savePrefs();await api('retry-uploads',{});workMessage('Upload queue enabled. Waiting for the preferred internet network and VPN if required.');await pollWorkflow()}catch(e){workMessage(e.message,true)}};
 $('queueExisting').onclick=async()=>{if(!confirm('Queue every saved media file (excluding AirMTP inbox) in the local Sony import folder for upload to the selected remote? This can include older photos.'))return;try{await savePrefs();const d=await api('queue-existing',{});workMessage(d.queued+' files added to the queue.'+(d.errors?.length?' Errors: '+d.errors.join('; '):''),!!d.errors?.length);await pollWorkflow()}catch(e){workMessage(e.message,true)}};
@@ -623,14 +624,14 @@ function renderImportActivity(a){
  $('importSpeed').textContent=a.speed?fileSize(a.speed)+'/s':'—';
  $('importElapsed').textContent=Math.floor((a.elapsed||0)/60)+'m '+((a.elapsed||0)%60)+'s';
  $('importFile').textContent=a.file?'Latest file: '+a.file:'';
- $('importAdvice').textContent=a.error||(!a.active?(a.stage==='Import complete'?'Batch ready. Choose the originals to save in Import, or open the Originals inbox.':''):(a.idle>=20?'No new output or file growth for '+a.idle+'s. Check the camera is on the same normal Wi-Fi, not DIRECT. Verify Send to Computer registration and NordVPN local network access.':a.bytes?'Receiving data. Total size is not yet known. Keep the camera awake.':'Waiting for discovery or the camera file list. Keep Send to Computer open.'));
- $('importLog').textContent=a.log||'Waiting for AirMTP output…';
- $('importBar').hidden=!a.active;
+ $('importAdvice').textContent=a.mode==='dji'?(a.error||(a.active?(a.total?'Receiving '+fileSize(a.bytes||0)+' of '+fileSize(a.total)+' ('+Math.floor(100*(a.bytes||0)/a.total)+'%). Keep camera awake.':'Approve pairing on the camera if prompted. Keep Bluetooth and Wi-Fi enabled.'):'DJI activity finished.')):a.error||(!a.active?(a.stage==='Import complete'?'Batch ready. Choose the originals to save in Import, or open the Originals inbox.':''):(a.idle>=20?'No new output or file growth for '+a.idle+'s. Check the camera is on the same normal Wi-Fi, not DIRECT. Verify Send to Computer registration and NordVPN local network access.':a.bytes?'Receiving data. Total size is not yet known. Keep the camera awake.':'Waiting for discovery or the camera file list. Keep Send to Computer open.'));
+ $('importLog').textContent=a.log||(a.mode==='dji'?'DJI wireless activity':'Waiting for AirMTP output…');
+ $('importBar').hidden=!a.active;if(a.mode==='dji'&&a.total){$('importBar').max=a.total;$('importBar').value=a.bytes||0}else{$('importBar').removeAttribute('value');$('importBar').max=100}
  $('cancelImport').hidden=!a.active||a.stage==='Restoring internet';
  $('cancelImport').disabled=!!a.cancel_requested;
  $('dismissImport').hidden=!!a.active;
 }
-$('cancelImport').onclick=async()=>{if(!confirm('Cancel this import? The incomplete batch will be kept separate from your saved media.'))return;$('cancelImport').disabled=true;try{await api('cancel-import',{});$('importStage').textContent='Cancellation requested…';await pollWorkflow()}catch(e){$('importAdvice').textContent=e.message;$('cancelImport').disabled=false}};
+$('cancelImport').onclick=async()=>{if(!confirm($('transferMode').value==='dji'?'Cancel the current DJI operation? Finished files will be kept.':'Cancel this import? The incomplete batch will be kept separate from your saved media.'))return;$('cancelImport').disabled=true;if($('transferMode').value==='dji')stop=true;try{await api('cancel-import',{});$('importStage').textContent='Cancellation requested…';await pollWorkflow()}catch(e){$('importAdvice').textContent=e.message;$('cancelImport').disabled=false}};
 $('dismissImport').onclick=()=>{importDismissed=true;$('importMonitor').hidden=true};
 
 function renderUploadDashboard(data){
@@ -683,8 +684,8 @@ for(const id of ['prefMode','prefSort','prefRange','prefMedia','prefSaved','pref
 $('useCurrentView').onclick=()=>{$('prefMode').value=$('transferMode').value||'smartphone';$('prefRange').value=Object.values(['all','latest','today','yesterday','week','month','unknown']).includes(range)?range:'all';$('prefSort').value=$('sort').value;$('prefMedia').value=$('mediaFilter').value;$('prefSaved').value=$('savedFilter').value;$('prefGroup').checked=$('group').checked;$('prefFolders').checked=$('dateFolders').checked;$('prefTile').value=$('tileSize').value;applyAppearance();configDirty=true;workMessage('Current gallery copied into defaults. Click Save settings.')};
 $('originalSettings').onclick=()=>{openImport();$('transferMode').value='airmtp';chooseMode();$('airPanel').scrollIntoView?.({block:'start',behavior:'smooth'});workMessage('Original import options are above. Save settings to remember them.')};
 $('resetView').onclick=()=>{if(!confirm('Reset appearance and gallery defaults? Camera, cloud, network and saved data will be kept.'))return;for(const key of ['theme','accent','mode','sort','range','media','saved','group','tile','date_folders']){const el=$(uiFields[key]);const v=uiDefaults[key];if(typeof v==='boolean')el.checked=v;else el.value=String(v)}applyAppearance();applyGalleryDefaults();updateDates();render();configDirty=true;workMessage('Display defaults restored. Click Save settings to keep them.')};
-function wizardChecks(d){$('wizardPython').textContent=d.python_version?'Ready · Python '+d.python_version:'Ready';$('wizardAir').textContent=d.airmtp_available?'Ready':'Optional · not found';$('wizardRclone').textContent=d.rclone_installed?'Ready':'Optional · not found';$('wizardNetwork').textContent=d.manual_network?'Manual Wi-Fi / VPN':'Automatic controls available';$('prefOutput').textContent='Current download folder: '+(d.output_folder||folder);if(!$('nextFolder').value)$('nextFolder').value=d.next_output_folder||d.output_folder||'';$('wizardInstall').textContent=(d.airmtp_available?'':'For RAW/video: git clone https://github.com/shezi/airmtp.git ~/airmtp. ')+(d.rclone_installed?'':d.platform==='win32'?'For cloud backup: winget install Rclone.Rclone.':'For cloud backup: sudo apt install rclone (Debian).')||'Optional tools detected. You are ready.'}
-const modeLabels={smartphone:'JPEG photos',airmtp:'RAW / video originals',inbox:'Offline originals inbox'};
+function wizardChecks(d){$('wizardPython').textContent=d.python_version?'Ready · Python '+d.python_version:'Ready';$('wizardAir').textContent=d.airmtp_available?'Ready':'Optional · not found';$('wizardDji').textContent=d.dji_available?'Ready':'Optional · not found';$('wizardRclone').textContent=d.rclone_installed?'Ready':'Optional · not found';$('wizardNetwork').textContent=d.manual_network?'Manual Wi-Fi / VPN':'Automatic controls available';$('prefOutput').textContent='Current download folder: '+(d.output_folder||folder);if(!$('nextFolder').value)$('nextFolder').value=d.next_output_folder||d.output_folder||'';$('wizardInstall').textContent=(d.airmtp_available?'':'For RAW/video: git clone https://github.com/shezi/airmtp.git ~/airmtp. ')+(d.rclone_installed?'':d.platform==='win32'?'For cloud backup: winget install Rclone.Rclone.':'For cloud backup: sudo apt install rclone (Debian).')||'Optional tools detected. You are ready.'}
+const modeLabels={smartphone:'JPEG photos',airmtp:'RAW / video originals',inbox:'Offline originals inbox',dji:'DJI wireless'};
 function modeLocked(){return busy||Boolean(workStatus?.camera_active||workStatus?.recovery||workStatus?.import_activity?.active)}
 function currentModeValues(){return {...prefs(),ui:{...collectUi(),mode:$('transferMode').value||'smartphone',date_folders:$('dateFolders').checked}}}
 function updateModeSummary(){
@@ -735,9 +736,9 @@ function wizardRender(){
  $('wizardProgress').textContent='Step '+(wizardPage+1)+' of 3';$('wizardTitle').textContent=['Choose your transfer mode','Set your import defaults','Choose where to save'][wizardPage];
  $('wizardBack').disabled=wizardPage===0||wizardBusy;$('wizardNext').textContent=wizardPage===2?'Save setup':'Continue';$('wizardNext').disabled=wizardBusy;$('wizardSkip').disabled=wizardBusy;
  const m=$('wizardMode').value||'smartphone',cloud=$('wizardBackup').value!=='local',manual=Boolean(lastSystem?.manual_network);
- $('wizardCameraHelp').textContent=m==='airmtp'?'Use Send to Computer. Connect the camera and laptop to the same ordinary Wi-Fi. AirMTP must be installed.':m==='inbox'?'Browse previously received originals without connecting a camera.':'Use Send to Smartphone, then Select on Smartphone. Join its DIRECT Wi-Fi once so the laptop remembers it.';
+ $('wizardCameraHelp').textContent=m==='airmtp'?'Use Send to Computer. Connect the camera and laptop to the same ordinary Wi-Fi. AirMTP must be installed.':m==='inbox'?'Browse previously received originals without connecting a camera.':m==='dji'?'Install the optional DJI engine, enable Bluetooth and Wi-Fi, and approve pairing on your Osmo. Choose photos and videos before downloading.':'Use Send to Smartphone, then Select on Smartphone. Join its DIRECT Wi-Fi once so the laptop remembers it.';
  $('wizardAirOptions').hidden=m!=='airmtp';$('wizardJpegOptions').hidden=m==='airmtp';$('wizardNetOptions').hidden=m==='inbox';$('wizardDirectOptions').hidden=m!=='smartphone'||manual;$('wizardNetworkAdvanced').hidden=manual;$('wizardJpegAddress').hidden=m!=='smartphone';$('wizardAirAddress').hidden=m!=='airmtp';
- $('wizardNetworkHelp').textContent=manual?'Use your operating system to connect Wi-Fi and manage VPN.':m==='airmtp'?'Stay on the camera’s normal Wi-Fi. Automatic controls can restore the network after import.':'The app can switch to the saved DIRECT network and restore normal internet after saving.';
+ $('wizardNetworkHelp').textContent=manual?'Use your operating system to connect Wi-Fi and manage VPN.':m==='dji'?'The DJI engine joins the camera wireless network. The app remembers your normal Wi-Fi and restores it after transfer.':m==='airmtp'?'Stay on the camera’s normal Wi-Fi. Automatic controls can restore the network after import.':'The app can switch to the saved DIRECT network and restore normal internet after saving.';
  $('wizardCustomDates').hidden=$('wizardDates').value!=='custom';$('wizardCloudOptions').hidden=!cloud;
  $('wizardCloudHelp').textContent=$('wizardRemote').value?'Choose a folder for new backup jobs.':'Connect a cloud account in Settings first, or choose local-only for now.';
 }
@@ -752,7 +753,7 @@ function wizardValues(){
  else ui.range=$('wizardRange').value;
  return {...base,ui,queue_uploads:cloud,auto_upload:$('wizardBackup').value==='drive',remote:cloud?$('wizardRemote').value:base.remote||'',remote_folder:cloud?$('wizardFolder').value.trim():base.remote_folder||'Sony-A6000',
  manage_wifi:m==='inbox'?base.manage_wifi:$('wizardManageWifi').checked,manage_vpn:m==='inbox'?base.manage_vpn:$('wizardManageVpn').checked,restore_after:m==='inbox'?base.restore_after:$('wizardRestore').checked,
- camera_uuid:m==='smartphone'?$('wizardCameraProfile').value:base.camera_uuid||'',internet_uuid:m==='inbox'?base.internet_uuid||'':$('wizardInternet').value}
+ camera_uuid:m==='smartphone'?$('wizardCameraProfile').value:m==='dji'?'':base.camera_uuid||'',internet_uuid:m==='inbox'?base.internet_uuid||'':$('wizardInternet').value}
 }
 async function finishWizard(skip=false){
  if(wizardBusy)return;wizardBusy=true;wizardRender();
@@ -813,8 +814,10 @@ $('quickRestore').onclick=()=>$('restoreInternet').onclick();
 $('selectNew').onclick=()=>{if(busy)return;filtered.filter(p=>p.import_status==='new').forEach(p=>picked.add(p.id));selectionChanged()};
 function updateAirDates(){const preset=$('airDatePreset').value||'week';$('airCustomDates').hidden=preset!=='custom';if(preset==='week'||preset==='month'){$('airStart').value=dayAgo(preset==='week'?6:29);$('airEnd').value=dayAgo(0)}else if(preset==='all'){$('airStart').value='';$('airEnd').value=''}}
 $('airDatePreset').onchange=updateAirDates;
-function updateMode(){updateModeSummary();const mode=$('transferMode').value||'smartphone';$('airPanel').hidden=mode!=='airmtp';if(mode==='airmtp')updateAirDates();$('address').hidden=mode!=='smartphone';$('connect').textContent=mode==='airmtp'?'Import originals':mode==='inbox'?'Open local inbox':'Connect camera';$('modeHelp').textContent=mode==='airmtp'?'On the camera, choose Send to Computer. Both devices must be on the same home Wi-Fi.':mode==='inbox'?'Browse previous AirMTP imports without connecting a camera.':'On the camera, choose Send to Smartphone, then Select on Smartphone. Join its DIRECT Wi-Fi once if needed.';if(!busy&&!connected)notice('');}
+function updateMode(){updateModeSummary();const mode=$('transferMode').value||'smartphone';$('airPanel').hidden=mode!=='airmtp';$('djiPanel').hidden=mode!=='dji';if(mode==='airmtp')updateAirDates();$('address').hidden=mode!=='smartphone';$('connect').textContent=mode==='airmtp'?'Import originals':mode==='inbox'?'Open local inbox':mode==='dji'?'Connect DJI camera':'Connect camera';$('modeHelp').textContent=mode==='airmtp'?'On the camera, choose Send to Computer. Both devices must be on the same home Wi-Fi.':mode==='inbox'?'Browse previous AirMTP imports without connecting a camera.':mode==='dji'?'Discover your DJI camera using Bluetooth, then connect wirelessly and select the originals you want.':'On the camera, choose Send to Smartphone, then Select on Smartphone. Join its DIRECT Wi-Fi once if needed.';if(!busy&&!connected)notice('');}
 $('transferMode').onchange=chooseMode;
+$('djiScan').onclick=async()=>{if(busy)return;busy=true;updateSelection();workflowButtons();$('djiScan').disabled=true;notice('Searching for DJI cameras over Bluetooth. Keep the camera awake…');try{const d=await api('dji-scan',{});fillSelect($('djiDevice'),d.devices.map(x=>({value:x.address,label:x.name+(x.seen?' · nearby':' · remembered')})),d.devices.some(x=>x.address===$('djiDevice').value)?$('djiDevice').value:'','Choose a camera');if(d.devices.length===1)$('djiDevice').value=d.devices[0].address;notice(d.devices.length?'Choose a camera and click Connect DJI camera.':'No DJI camera found. Check Bluetooth, turn camera on, close DJI Mimo, and retry.',d.devices.length?'success':'error')}catch(e){notice(e.message,'error')}finally{busy=false;$('djiScan').disabled=false;updateSelection();workflowButtons()}};
+
 $('mediaFilter').onchange=()=>filterChanged();
 
 let libraryRows=[],libraryFiltered=[],libraryPicked=new Set(),libraryLimit=120,libraryLoading=false,libraryPreviewKey=null,libraryLoaded=false,libraryQueueing=false,activeView='library',savedProfiles={};
@@ -1110,7 +1113,7 @@ class Workflow:
             raise ValueError("Invalid display preferences.")
         result={**cls.UI_DEFAULTS,**(existing or {})}
         choices={"theme":("system","dark","light"),"accent":("amber","blue","green"),
-                 "mode":("smartphone","airmtp","inbox"),"sort":("newest","oldest","name","namedesc","largest","smallest","selected"),
+                 "mode":("smartphone","airmtp","inbox","dji"),"sort":("newest","oldest","name","namedesc","largest","smallest","selected"),
                  "range":("all","latest","today","yesterday","week","month","unknown"),
                  "media":("all","jpeg","raw","video","other"),"saved":("all","new","saved","match","selected"),
                  "air_preset":("week","month","all","custom")}
@@ -1342,7 +1345,7 @@ class Workflow:
             setups=self.get("mode_setups", {})
             if action=="list":
                 return {"setups":setups}
-            if mode not in ("smartphone","airmtp","inbox"):
+            if mode not in ("smartphone","airmtp","inbox","dji"):
                 raise ValueError("Choose a valid transfer mode.")
             if action in ("save","save-and-apply"):
                 profile=self.validate_transfer_profile(values)
@@ -1464,23 +1467,24 @@ class Workflow:
         if uid not in {p["uuid"] for p in self.profiles(True)}:
             raise RuntimeError("NetworkManager did not confirm the selected profile.")
 
-    def prepare(self, airmtp=False):
+    def prepare(self, airmtp=False, dji=False):
+        external = airmtp or dji
         with self.lock:
             cfg = self.settings()
             if self.get("recovery"):
                 # Refreshing the current camera must not replace the original
                 # pre-camera recovery point.
-                if not self.camera_active or bool(self.get("recovery").get("airmtp")) != airmtp:
+                if not self.camera_active or bool(self.get("recovery").get("airmtp")) != airmtp or bool(self.get("recovery").get("dji")) != dji:
                     raise RuntimeError("An interrupted network session needs recovery first. Click Restore internet.")
                 return
             if self.manual_network:
-                self.put("recovery",{"manual":True,"airmtp":airmtp})
+                self.put("recovery",{"manual":True,"airmtp":airmtp,"dji":dji})
                 self.camera_active=True
                 self.message="Manual network session. Uploads are blocked until internet is confirmed."
                 return
             active = []
             saved = []
-            if cfg["manage_wifi"]:
+            if cfg["manage_wifi"] or dji:
                 saved = self.profiles()
                 active = self.profiles(True)
             elif cfg["manage_vpn"] or cfg["queue_uploads"]:
@@ -1490,13 +1494,13 @@ class Workflow:
                     pass
             previous = next((x["uuid"] for x in active if x["kind"]=="wifi" and not x["camera"] and x["uuid"]!=cfg["camera_uuid"]), "")
             # AirMTP must stay on the network the camera is actually using.
-            target = (previous if airmtp else "") or cfg["internet_uuid"] or previous
+            target = (previous if external else "") or cfg["internet_uuid"] or previous
             if not target:
                 target = next((x["uuid"] for x in active if x["kind"]=="ethernet" and not x["camera"]), "")
-            camera = "" if airmtp else cfg["camera_uuid"]
-            if airmtp and cfg["manage_wifi"] and not target:
-                raise RuntimeError("Connect to the same normal Wi-Fi as the camera, or choose its saved internet profile.")
-            if not airmtp and cfg["manage_wifi"] and not camera:
+            camera = "" if external else cfg["camera_uuid"]
+            if (dji or (airmtp and cfg["manage_wifi"])) and not target:
+                raise RuntimeError("Connect to your normal Wi-Fi first, or choose its saved internet profile.")
+            if not external and cfg["manage_wifi"] and not camera:
                 current = [p for p in active if p["kind"]=="wifi" and p["camera"]]
                 candidates = current or [p for p in saved if p["kind"]=="wifi" and p["camera"]]
                 if len(candidates) == 1:
@@ -1505,9 +1509,9 @@ class Workflow:
                     raise RuntimeError("Select your saved Sony DIRECT Wi-Fi profile. Join it manually once to save its password.")
             if camera and target == camera:
                 raise RuntimeError("Internet profile cannot be the selected camera network.")
-            if not airmtp and cfg["manage_wifi"] and camera not in {x["uuid"] for x in saved if x["kind"]=="wifi"}:
+            if not external and cfg["manage_wifi"] and camera not in {x["uuid"] for x in saved if x["kind"]=="wifi"}:
                 raise RuntimeError("Camera profile is not a saved Wi-Fi connection.")
-            if cfg["manage_wifi"] and target and target not in {x["uuid"] for x in saved if not x["camera"]}:
+            if (cfg["manage_wifi"] or dji) and target and target not in {x["uuid"] for x in saved if not x["camera"]}:
                 raise RuntimeError("Choose a saved non-camera internet profile.")
             vpn = self.vpn_status() if cfg["manage_vpn"] else {"state":"unmanaged","server":""}
             if cfg["manage_vpn"] and vpn["state"] not in ("connected","disconnected","unavailable"):
@@ -1518,7 +1522,7 @@ class Workflow:
                 raise RuntimeError("Choose your preferred saved internet Wi-Fi profile before starting an automatic camera session.")
             snapshot = {"internet_uuid":target,"previous_wifi":previous,"camera_uuid":camera,
                         "vpn_was_connected":vpn["state"]=="connected","vpn_server":vpn["server"],
-                        "vpn_changed":False,"wifi_changed":False,"airmtp":airmtp}
+                        "vpn_changed":False,"wifi_changed":False,"airmtp":airmtp,"dji":dji}
             # Save recovery information before touching the system.
             self.put("recovery",snapshot)
             if target:
@@ -1536,7 +1540,7 @@ class Workflow:
                     if self.vpn_status()["state"]!="disconnected":
                         raise RuntimeError("NordVPN did not confirm disconnection.")
                 transfer_network = target if airmtp else camera
-                if cfg["manage_wifi"] and transfer_network not in {x["uuid"] for x in active}:
+                if not dji and cfg["manage_wifi"] and transfer_network not in {x["uuid"] for x in active}:
                     snapshot["wifi_changed"]=True
                     self.put("recovery",snapshot)
                     self.switch(transfer_network)
@@ -1724,6 +1728,7 @@ class Workflow:
             data["airmtp_available"]=bool(AirMTP.script(self.settings()["ui"]["air_path"]))
         except (RuntimeError,ValueError,OSError):
             data["airmtp_available"]=False
+        data["dji_available"]=engine_ready()
         data["python_version"]=sys.version.split()[0]
         data["output_folder"]=str(self.output)
         try:
@@ -1897,6 +1902,7 @@ class State:
         self.history_warning = ""
         self.load_history()
         self.library_paths = {}
+        self.dji = None
         self._workflow = None
         self._workflow_init_lock = threading.Lock()
 
@@ -2047,6 +2053,64 @@ class State:
         self.camera = None
         raise RuntimeError("Cannot browse the camera. Join DIRECT Wi-Fi, choose Select on Smartphone (not camera selection), close Sony's mobile app and stop the old transfer script. Check local network access in your VPN.\n\n" + "\n".join(errors))
 
+    def close_dji(self):
+        if self.dji is not None:
+            self.dji.close()
+            if self.camera is self.dji:
+                self.camera = None
+            self.dji = None
+
+    def dji_scan(self):
+        flow = self.workflow
+        if flow.camera_active and not (flow.get("recovery") or {}).get("dji"):
+            raise RuntimeError("Restore internet before scanning for a different camera.")
+        if self.dji is None:
+            self.dji = DjiCamera()
+        return {"devices": self.dji.discover()}
+
+    def dji_connect(self, address, preferences):
+        flow = self.workflow
+        if self.dji is None:
+            self.dji = DjiCamera()
+        adapter = self.dji
+        flow.import_cancel.clear()
+        started = time.monotonic()
+        def stage(message):
+            flow.import_activity = {"active":True,"mode":"dji","stage":message,
+                                    "elapsed":int(time.monotonic()-started),"bytes":0,"files":0,
+                                    "log":"Bluetooth pairing and camera Wi-Fi are managed by Osmo Client."}
+        stage("Preparing DJI wireless")
+        try:
+            if not flow.lock.acquire(blocking=False):
+                raise RuntimeError("An upload is active. Pause uploads and wait for the current file to finish.")
+            try:
+                if not (flow.get("recovery") or {}).get("dji") and flow.get("recovery"):
+                    raise RuntimeError("Restore the previous camera session first.")
+                flow.configure(preferences)
+                adapter.start()
+                adapter.check(flow.import_cancel)
+                flow.prepare(dji=True)
+                warning = adapter.connect(address, stage, flow.import_cancel)
+            finally:
+                flow.lock.release()
+            self.camera = adapter
+            self.load_history()
+            flow.import_activity = {**flow.import_activity,"active":False,"stage":"DJI library ready"}
+            return {"address":"DJI Osmo", "folder":str(self.output),"mode":"dji",
+                    "warning":" ".join(filter(None,(warning,self.history_warning))),"photos":[
+                    {"id":i,"day":capture_day(p["date"]),"import_status":self.import_status(p),
+                     **{k:p[k] for k in ("name","date","quality","size","media","previewable","thumb_available")}}
+                    for i,p in enumerate(adapter.photos)]}
+        except Exception as exc:
+            flow.import_activity={**flow.import_activity,"active":False,"stage":"DJI connection failed","error":str(exc)}
+            self.close_dji()
+            if (flow.get("recovery") or {}).get("dji") and flow.settings()["restore_after"]:
+                try:
+                    flow.restore()
+                except Exception as restore_error:
+                    raise RuntimeError(f"{exc}; restore internet: {restore_error}") from exc
+            raise
+
     def managed_connect(self, address, preferences):
         flow = self.workflow
         with flow.lock:
@@ -2120,7 +2184,22 @@ class State:
         target = self.output / (capture_day(photo["date"]) or "Unknown-date") if date_folders else self.output
         if not target.resolve().is_relative_to(self.output):
             raise ValueError("Destination would be outside the chosen output directory.")
-        name = camera.download(photo, target)
+        if isinstance(camera,DjiCamera):
+            flow = self.workflow
+            flow.import_cancel.clear()
+            started = time.monotonic()
+            def progress(count,total,speed):
+                flow.import_activity={"active":True,"mode":"dji","stage":"Downloading DJI original",
+                                      "file":photo["name"],"bytes":count,"total":total,"speed":speed,"files":0,
+                                      "elapsed":int(time.monotonic()-started)}
+            try:
+                name = camera.download(photo,target,progress,flow.import_cancel)
+                flow.import_activity={**flow.import_activity,"active":False,"stage":"DJI file saved","files":1}
+            except Exception as exc:
+                flow.import_activity={**flow.import_activity,"active":False,"stage":"DJI download stopped","error":str(exc)}
+                raise
+        else:
+            name = camera.download(photo, target)
         path = target / name
         warning = self.record_save(photo, path)
         relative = path.relative_to(self.output).as_posix()
@@ -2240,6 +2319,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise RuntimeError("Not connected.")
             photo = camera.photos[int(match[1])]
             kind = match[2]
+            if isinstance(camera, DjiCamera):
+                self.reply(camera.preview(photo,kind), "image/jpeg")
+                return
             if isinstance(camera, AirMTP):
                 self.reply(camera.preview(photo), "image/jpeg")
                 return
@@ -2331,8 +2413,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_reply(state.workflow.system_status())
                 return
             with state.lock:
-                if tail == "connect":
-                    if body.get("mode") in ("airmtp", "inbox"):
+                if tail == "dji-scan":
+                    result = state.dji_scan()
+                elif tail == "dji-disconnect":
+                    state.close_dji()
+                    result = {"message":"DJI engine disconnected. Restore normal internet before uploading."}
+                elif tail == "connect":
+                    if body.get("mode") != "dji":
+                        if state._workflow is not None and (state._workflow.get("recovery") or {}).get("dji"):
+                            raise RuntimeError("Restore internet before changing camera mode.")
+                        state.close_dji()
+                    if body.get("mode") == "dji":
+                        result = state.dji_connect(str(body.get("dji_address","")),body.get("preferences",{}))
+                    elif body.get("mode") in ("airmtp", "inbox"):
                         result = state.airmtp_connect(body.get("airmtp", {}), body.get("preferences", {}), browse=body["mode"]=="inbox")
                     elif "preferences" in body:
                         result = state.managed_connect(str(body.get("address", "")), body["preferences"])
@@ -2343,6 +2436,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif tail == "configure":
                     result = state.workflow.configure(body.get("preferences", {}))
                 elif tail == "restore":
+                    state.close_dji()
                     result = state.workflow.restore(str(body.get("internet_uuid", "")),confirmed=body.get("confirmed") is True)
                 elif tail == "retry-uploads":
                     state.workflow.retry()
@@ -2549,6 +2643,9 @@ def main():
         if state._workflow is not None:
             if url is not None:
                 remove_session(state.output, url)
+            state._workflow.import_cancel.set()
+            state._workflow.stop_event.set()
+            state.close_dji()
             state._workflow.shutdown()
     return 0
 
