@@ -17,6 +17,7 @@ jobs:
       - run: python -m py_compile sony_gallery.py
       - run: python test_gallery.py
       - run: python test_airmtp.py
+      - run: python test_dji.py
       - run: python test_upload_center.py
       - run: python test_portable.py
       - run: python -c "import sony_gallery as s; from pathlib import Path; Path('page.js').write_text(s.PAGE.split('<script>')[1].split('</script>')[0])"
