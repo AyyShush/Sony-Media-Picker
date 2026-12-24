@@ -1,16 +1,56 @@
 # Sony Media Picker
 
-A local-first, browser-based wireless camera importer for Linux and Windows, with original-media support through AirMTP and optional rclone cloud backups. No hosted service, server account or Python package dependencies.
+A local-first, browser-based wireless camera importer for Linux and Windows, with original-media support through AirMTP, optional DJI Osmo wireless importing and rclone cloud backups. No hosted service or server account; optional engines have their own dependencies.
 
 ## Features
 
 - Sony DIRECT: browse JPEG thumbnails and select photos before downloading.
+- DJI Osmo (experimental): discover via Bluetooth, pair on the camera, browse the camera Wi-Fi library and download selected original JPEG, DNG and MP4/MOV files with live per-file progress.
 - AirMTP: import date/type-filtered batches of original images, RAW and videos to a local inbox; review and save individual files afterward.
 - Offline inbox, capture-date groups, search, sorting, file-type filters and import history.
 - NetworkManager Wi-Fi and optional NordVPN management, with persistent recovery.
 - Upload center: choose saved local files, inspect queue totals, progress, speed and estimated time, filter/search jobs, pause after the current upload, requeue failures and remove pending jobs.
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
 - Local copies are retained. No cloud deletion or overwriting is performed.
+
+## DJI Osmo Action 4 wireless (experimental)
+
+The DJI mode uses [Osmo Client v1.7.0](https://github.com/luisreysan/osmo-client/tree/v1.7.0), an independent MIT-licensed project. The upstream project reports Action 4 testing; this integration has automated HTTP/transfer tests but has not been tested on a physical camera. No USB cable, AirMTP or DJI Mimo phone app is required for this mode. Firmware and OS compatibility can vary.
+
+### Debian setup (one time)
+
+Connect to your normal internet network first. Install Bluetooth and Python virtual environment support, then the optional engine:
+
+```bash
+sudo apt install git python3-venv bluez network-manager
+bash install-dji.sh
+```
+
+The installer clones the pinned upstream version into your user data directory and installs its dependencies into a separate virtual environment. It does not modify your system Python. If a binary dependency is unavailable for your Python version or architecture, installation will fail rather than build an untested native dependency.
+
+### Windows (experimental, manual setup)
+
+Install Git, Python 3.11 or newer, enable Wi-Fi and Bluetooth. In PowerShell:
+
+```powershell
+$root = Join-Path $env:LOCALAPPDATA "sony-media-picker\osmo-client"
+New-Item -ItemType Directory -Force (Split-Path $root) | Out-Null
+git clone --depth 1 --branch v1.7.0 https://github.com/luisreysan/osmo-client.git $root
+py -3.11 -m venv "$root\.venv"
+& "$root\.venv\Scripts\python.exe" -m pip install --only-binary=:all: -r "$root\requirements.txt"
+```
+
+Windows network restoration requires the manual confirmation in the picker. The DJI wireless integration is not hardware-verified on Windows.
+
+### Import
+
+1. Open Import and choose **DJI Osmo · wireless**. Optionally run the Setup guide to remember date filters and backup destination.
+2. Turn the camera on, stop recording, close DJI Mimo, and enable laptop Bluetooth and Wi-Fi.
+3. Click **Discover DJI cameras**, select your camera, then **Connect DJI camera**. Approve pairing on the camera if requested. The engine joins its Wi-Fi; internet can temporarily disconnect.
+4. Browse and select originals by date or type. JPEGs have image previews; videos may show a camera thumbnail. DNG files without a thumbnail show a format tile. Play supported videos after saving them in Library.
+5. Save the selected originals. The camera activity panel shows actual received bytes and speed. Partial files are never published into the gallery; retries start the file again. Existing files are never overwritten. The picker stops the DJI engine before restoring the previous normal network and VPN, then the existing backup queue can run. On manual-network platforms, explicitly confirm restoration.
+
+If discovering fails, check Bluetooth and retry with the camera close by. If pairing fails, approve the prompt and check that another phone isn't connected. If the camera does not respond during listing, stop recording, check storage and retry. No destructive camera API is exposed by the private bridge. The optional upstream engine retains its usual paired-device settings; the picker does not send camera credentials to the browser.
 
 ## Four workspaces
 
@@ -33,7 +73,7 @@ Cloud folders can be named directly in the Library or in connection and backup s
 
 The first launch opens a three-step setup guide. Existing users can open **Setup guide** or **Edit setup** from Import, or **Run setup guide again** in Settings.
 
-1. Choose JPEG, RAW/video originals (AirMTP), or the offline inbox. The guide shows instructions relevant to that mode and optional dependency checks.
+1. Choose Sony JPEG, Sony RAW/video originals (AirMTP), DJI wireless, or the offline inbox. The guide shows instructions relevant to that mode and optional dependency checks.
 2. Set your normal date/type choices and folder organisation. Advanced controls include the saved Wi-Fi profiles, VPN permission, restoration, optional private camera IP and AirMTP script path.
 3. Choose local-only, queue cloud backup for later, or automatic backup after saving. Select an existing authorised cloud account and folder, or connect Google Drive directly in the wizard.
 
