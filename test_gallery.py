@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as t:
             with urllib.request.urlopen(r) as ret:return json.load(ret)
         except urllib.error.HTTPError as exc:
             raise AssertionError(exc.read().decode()) from exc
-    assert b'Sony Photo Picker' in urllib.request.urlopen(base).read()
+    assert b'<title>Sony Media Picker</title>' in urllib.request.urlopen(base).read()
     assert len(post('connect',{'address':'127.0.0.1'})['photos'])==1
     assert urllib.request.urlopen(base+'photo/0/thumb').read()==jpg
     assert urllib.request.urlopen(base+'photo/0/preview?v=2').read()==jpg
