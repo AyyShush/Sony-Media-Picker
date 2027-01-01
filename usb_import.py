@@ -228,6 +228,30 @@ class UsbCamera:
             raise ValueError("USB file changed since scanning. Refresh the library.")
         return path
 
+    def identical(self,photo,candidate,progress,cancel):
+        """Reuse only a byte-for-byte identical original at the exact destination."""
+        if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size!=photo["size"]:
+            return False
+        source=self.path(photo)
+        before=candidate.stat()
+        count=0
+        start=time.monotonic()
+        with source.open("rb") as a,candidate.open("rb") as b:
+            while True:
+                if cancel.is_set():
+                    raise InterruptedError("USB comparison cancelled.")
+                left=a.read(1024*1024)
+                right=b.read(1024*1024)
+                if left!=right:
+                    return False
+                if not left:
+                    break
+                count+=len(left)
+                progress(count,photo["size"],count/max(.001,time.monotonic()-start))
+        self.path(photo)
+        after=candidate.stat()
+        return count==photo["size"] and (before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns)
+
     def download(self, photo, target, progress, cancel):
         path=self.path(photo)
         target.mkdir(parents=True,exist_ok=True)
