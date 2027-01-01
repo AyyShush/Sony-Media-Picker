@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Install per-user shortcuts. No sudo or packages required.
+# Install per-user desktop shortcuts. Install python3-webview first.
 set -eu
 APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
-python3 - "$APP_DIR" <<'PY'
+/usr/bin/python3 - "$APP_DIR" <<'PY'
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +10,10 @@ import subprocess
 import sys
 
 app = Path(sys.argv[1]) / "sony_gallery.py"
+try:
+    import webview
+except ImportError:
+    raise SystemExit("Install desktop dependencies first: sudo apt install python3-webview")
 if not app.is_file():
     raise SystemExit("Cannot find sony_gallery.py next to this installer.")
 
@@ -28,9 +32,9 @@ entry = (
     "Type=Application\n"
     "Name=Sony Media Picker\n"
     "Comment=Import camera media and back it up\n"
-    "Exec=/usr/bin/env python3 " + exec_argument(app) + "\n"
+    "Exec=/usr/bin/python3 " + exec_argument(app) + " --desktop\n"
     "Icon=camera-photo\n"
-    "Terminal=true\n"
+    "Terminal=false\n"
     "Categories=Graphics;Photography;\n"
     "StartupNotify=false\n"
     "X-SonyMediaPicker-Managed=true\n"
@@ -66,5 +70,5 @@ if desktop.is_dir() and desktop.resolve() != home.resolve():
 else:
     print("No separate desktop folder found. Use Sony Media Picker in your application menu.")
 
-print("The launcher opens a terminal and your browser. Keep the terminal open while using the app.")
+print("The launcher opens the native Sony Media Picker window. No browser or terminal is needed.")
 PY
