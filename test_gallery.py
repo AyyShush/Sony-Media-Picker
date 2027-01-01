@@ -99,5 +99,8 @@ with tempfile.TemporaryDirectory() as t:
     (output/'.sony-picker-history.json').unlink()
     assert app.State(output,'',mock.server_port).import_status(camera.photos[0])=='match'
     server.shutdown()
+    server.server_close()
+    state.workflow.shutdown()
+    assert state.workflow.instance_lock.closed
 mock.shutdown()
 print('PASS: listing, recursive folder, thumbnails, preview, selected-only download, duplicate preservation.')
