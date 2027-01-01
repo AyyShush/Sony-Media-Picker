@@ -143,6 +143,12 @@ for(let i=0;i<7;i++){const delta=[0,0,1,4,14,60,null][i];const day=delta===null?
  elements.backupChoice.value='direct';elements.backupChoice.onchange();assert.equal(elements.queueUploads.checked,false);assert.equal(elements.download.textContent,'Upload originals directly');
  elements.usbAll.onclick();elements.importTripNote.value='Direct original backup';const directBefore=savedCalls.length;
  await elements.download.onclick();assert.equal(savedCalls.length-directBefore,7);assert(savedCalls.slice(directBefore).every(x=>x.direct&&!x.queue_upload));assert.equal(tripFixture[0].versions[0].data.batches[0].destination,'direct');assert.equal(tripFixture[0].versions[0].data.batches[0].note,'Direct original backup');
+ assert(elements.modeSetupSummary.textContent.includes('Cloud only'));
+ assert.equal(run("photos.filter(p=>p.import_status==='cloud').length"),7);
+ run("busy=true;setView('cloud')");assert.equal(elements.footer.hidden,false);run('busy=false');
+ elements.importTripClear.onclick();assert.equal(elements.usbAlbum.value,'Venezuela');assert.equal(elements.remoteFolder.value,'Trips/Action 4');
+ elements.libSearch.value='';elements.libFolderFilter.value='Trip';elements.libType.value='all';elements.libDate.value='all';assert(run("libMatches({path:'Trip/Day 1/File.jpg'})"));assert(!run("libMatches({path:'Trip2/Day 1/File.jpg'})"));
+ elements.libFolderFilter.value='';
  await elements.navLibrary.onclick();elements.libView.value='filmstrip';await elements.libView.onchange();assert.equal(elements.libGrid.dataset.view,'filmstrip');
  elements.prefTheme.value='aero';elements.prefTheme.onchange();assert.equal(doc.documentElement.dataset.theme,'aero');
   console.log('PASS: USB discovery, folder filtering, select entire camera, album and cloud queue; DJI scan, connect, progress and wizard; guided steps, local/cloud choices, recent AirMTP defaults, select new files, JS date presets & custom ranges, grouping, sort, search, saved filters, shift selections, previews, full preview, download flow, reset.');
