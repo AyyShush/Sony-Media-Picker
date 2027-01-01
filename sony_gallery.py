@@ -42,6 +42,7 @@ from pathlib import Path
 from dji_wireless import DjiCamera, engine_ready
 from desktop_window import require_webview, open_window, focus_existing, choose_folder, open_local
 from usb_import import UsbCamera, discover_mounts, mount_usb, album_parts, safe_target
+from trip_store import Trips
 
 SERVICE = "urn:schemas-upnp-org:service:ContentDirectory:1"
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -459,11 +460,11 @@ button:not(.primary),select,input:not([type=checkbox]):not([type=range]){border-
 @media(max-width:720px){.cloud-entry{grid-template-columns:minmax(0,1fr) 80px}.cloud-entry>*:last-child{display:none}#gallery[data-view=list] .info,#libGrid[data-view=list] .info{flex-direction:column;align-items:flex-start;gap:3px}#gallery[data-view=list] .name,#libGrid[data-view=list] .name{min-width:0}}
 </style></head>
 <body>
-<header class="top"><div class="brand"><div class="mark" aria-hidden="true">&#9673;</div><div><h1>Sony Media Picker</h1><p>Wireless originals, JPEGs &amp; cloud backup</p></div></div><nav class="library-nav" aria-label="Main navigation"><button id="navLibrary" aria-pressed="true">Library</button><button id="navImport" aria-pressed="false">Import</button><button id="navCloud" aria-pressed="false">Cloud files</button></nav><div class="connection"><div class="live"><span id="dot" class="dot"></span><span id="connectionState">Not connected</span></div><button id="showUploads" class="quiet" aria-pressed="false">Backups <span id="uploadBadge"></span></button><button id="showSettings" class="quiet" aria-pressed="false">Settings</button></div></header>
+<header class="top"><div class="brand"><div class="mark" aria-hidden="true">&#9673;</div><div><h1>Sony Media Picker</h1><p>Wireless originals, JPEGs &amp; cloud backup</p></div></div><nav class="library-nav" aria-label="Main navigation"><button id="navLibrary" aria-pressed="true">Library</button><button id="navImport" aria-pressed="false">Import</button><button id="navTrips" aria-pressed="false">Trips</button><button id="navCloud" aria-pressed="false">Cloud files</button></nav><div class="connection"><div class="live"><span id="dot" class="dot"></span><span id="connectionState">Not connected</span></div><button id="showUploads" class="quiet" aria-pressed="false">Backups <span id="uploadBadge"></span></button><button id="showSettings" class="quiet" aria-pressed="false">Settings</button></div></header>
 <section id="importMonitor" class="transfer-monitor" aria-label="Camera transfer activity" hidden>
 <div class="queue-heading"><div><h2>Camera transfer</h2><p id="importStage" role="status">Preparing camera…</p></div><div class="spacer"></div><button id="cancelImport">Cancel import</button><button id="dismissImport" hidden>Dismiss</button></div>
 <progress id="importBar" aria-label="Import activity"></progress>
-<div class="transfer-metrics"><div><small>Data received</small><b id="importBytes">0 B</b></div><div><small>Files detected</small><b id="importFiles">0</b></div><div><small>Current speed</small><b id="importSpeed">—</b></div><div><small>Elapsed time</small><b id="importElapsed">0s</b></div></div>
+<div class="transfer-metrics"><div><small>Data transferred</small><b id="importBytes">0 B</b></div><div><small>Files detected</small><b id="importFiles">0</b></div><div><small>Current speed</small><b id="importSpeed">—</b></div><div><small>Elapsed time</small><b id="importElapsed">0s</b></div></div>
 <p id="importFile"></p><p id="importAdvice"></p><details id="importLogDetails"><summary>Transfer diagnostics</summary><pre id="importLog">Waiting for AirMTP output…</pre></details></section>
 <section id="libraryScreen" class="library-screen">
 <div class="library-head"><div><h2>My library</h2><p id="libFolder">Saved media on this computer</p></div><div class="queue-heading"><button id="libOpenFolder">Open library folder</button><button id="libRefresh">Refresh library</button><button id="libInbox">Originals inbox</button><button class="primary" id="libImport">Import media</button></div></div>
@@ -494,7 +495,7 @@ button:not(.primary),select,input:not([type=checkbox]):not([type=range]){border-
 <main>
 <section class="quick-start" aria-label="Connect camera">
 <div class="import-title"><div><h2>Import from camera</h2><p class="hint" id="modeSetupSummary">Choose a mode. Save its setup once, reuse it next time.</p></div><button id="editModeSetup">Setup guide</button></div><div class="quick-stages" id="quickStages" hidden><div id="stageConnect" class="stage active"><b>1. Connect</b><span id="stageConnection">Choose a transfer method</span></div><div id="stageChoose" class="stage"><b>2. Choose files</b><span id="stageSelection">Select the photos you want</span></div><div id="stageSave" class="stage"><b>3. Save &amp; back up</b><span id="stageDestination">Save on this computer</span></div></div>
-<div class="quick-connect"><div><label class="fieldlabel" for="transferMode">Transfer mode</label><select id="transferMode"><option value="smartphone">JPEG photos · select before transfer</option><option value="airmtp">RAW and videos · receive originals</option><option value="inbox">Originals inbox · offline</option><option value="dji">DJI Osmo · wireless</option><option value="usb">USB cable / SD card · any camera</option></select><p class="hint" id="modeHelp" aria-live="polite"></p></div></div><section id="usbPanel" class="inline-air-options" hidden>
+<div class="cloud-toolbar"><b id="importTripName">No trip selected</b><button id="importTripChoose">Choose trip</button><button id="importTripClear" hidden>Clear</button><input id="importTripNote" placeholder="Optional import batch note" aria-label="Import batch note" disabled><label class="checkline"><input id="importTripSync" type="checkbox" disabled> Sync all trip metadata after import</label></div><div class="quick-connect"><div><label class="fieldlabel" for="transferMode">Transfer mode</label><select id="transferMode"><option value="smartphone">JPEG photos · select before transfer</option><option value="airmtp">RAW and videos · receive originals</option><option value="inbox">Originals inbox · offline</option><option value="dji">DJI Osmo · wireless</option><option value="usb">USB cable / SD card · any camera</option></select><p class="hint" id="modeHelp" aria-live="polite"></p></div></div><section id="usbPanel" class="inline-air-options" hidden>
 <h3>USB storage &amp; memory cards</h3><p class="hint">Sony: set USB Connection to Mass Storage. DJI: choose File Transfer / OTG. Open the camera/card in your operating system's file manager if it is not mounted yet. No Wi-Fi or VPN changes.</p>
 <div class="workflow-grid"><div><label class="workflow-label" for="usbDevice">Detected storage</label><select id="usbDevice"><option value="">Click Find connected storage</option></select><button id="usbScan">Find connected storage</button><button id="usbMount" hidden>Mount selected storage (read-only)</button><label class="workflow-label" for="usbSource">Or mounted folder path</label><button id="usbChooseFolder">Choose folder…</button><input id="usbSource" placeholder="/media/you/CAMERA or E:\" autocomplete="off"></div>
 <div><label class="workflow-label" for="usbAlbum">Save into a new library folder (optional)</label><input id="usbAlbum" placeholder="Venezuela/Action 4"><label class="checkline"><input id="usbTree" type="checkbox" checked> Keep original camera folder structure</label><label class="checkline"><input id="usbSkip" type="checkbox" checked> Reuse identical local originals</label>
@@ -562,6 +563,23 @@ button:not(.primary),select,input:not([type=checkbox]):not([type=range]){border-
 <div class="workflow-actions"><button id="savePrefs">Save settings</button><button id="refreshSystem" class="quiet">Refresh setup</button><button id="restoreInternet" class="primary">Restore internet</button></div>
 <div id="workMessage" class="hint" role="status"></div>
 </div></details></section>
+<section id="tripScreen" class="workspace-page" hidden>
+<div class="page-heading"><h2>Trips</h2><p>Organise camera imports, keep notes and share trip metadata between computers.</p></div>
+<div class="cloud-explorer">
+<div class="cloud-toolbar"><label for="tripPick">Trip</label><select id="tripPick"></select><button id="tripNew">New trip</button><button id="tripRefresh">Refresh</button><span class="spacer"></span><button class="primary" id="tripUse">Use for import</button></div>
+<p id="tripStatus" class="hint" role="status"></p>
+<div id="tripConflict" hidden class="inline-air-options"><h3>Multiple versions of this trip</h3><p>Both edits are preserved. Review the versions, then save the one you want to keep as the current version. Older versions remain in history.</p><select id="tripVersion" aria-label="Trip revision"></select><button id="tripResolve">Resolve using this version</button></div>
+<div class="workflow-grid">
+<div><label class="workflow-label" for="tripName">Trip name</label><input id="tripName" placeholder="Venezuela 2026" maxlength="120"><div class="range"><label>Start<input id="tripStart" type="date"></label><label>End<input id="tripEnd" type="date"></label></div><label class="workflow-label" for="tripLocation">Locations</label><input id="tripLocation" placeholder="Caracas, Morrocoy"><label class="workflow-label" for="tripTags">Tags</label><input id="tripTags" placeholder="Travel, family, holiday"></div>
+<div><label class="workflow-label" for="tripAlbum">USB album / folder</label><input id="tripAlbum" placeholder="Venezuela 2026"><label class="workflow-label" for="tripParent">Cloud media parent folder</label><input id="tripParent" placeholder="Camera Library"><label class="workflow-label" for="tripDescription">Trip notes</label><textarea id="tripDescription" rows="5" maxlength="4000" placeholder="Describe your trip…"></textarea></div></div>
+<div class="cloud-toolbar"><button id="tripSave" class="primary">Save trip</button><span id="tripRevision" class="hint"></span></div>
+<div class="rule"></div><h3>Notes</h3><div class="cloud-toolbar"><select id="tripNoteKind" aria-label="Note type"><option value="trip">Trip</option><option value="folder">Folder</option><option value="file">File</option><option value="upload">Upload batch</option></select><input id="tripNoteTarget" placeholder="Folder, filename or batch label" aria-label="Note target"><input id="tripNoteText" placeholder="Add a note" aria-label="Note text"><button id="tripAddNote">Add note</button></div><div id="tripNotes"></div>
+<div class="rule"></div><h3>Import history</h3><div id="tripBatches"></div>
+</div>
+<div class="cloud-explorer" style="margin-top:16px"><h3>Share metadata across computers</h3><p class="hint">Choose the same account and metadata folder on your other PC. Sync copies JSON revisions, not media, credentials, or local file paths. Conflicting edits remain available until resolved.</p>
+<div class="cloud-toolbar"><label for="tripRemote">Cloud account</label><select id="tripRemote"></select><button id="tripConnect">Connect account</button><label for="tripSyncFolder">Metadata folder</label><input id="tripSyncFolder" value="Camera Library/Trip metadata"></div>
+<div class="cloud-toolbar"><button id="tripPull">Get trips from Drive</button><button class="primary" id="tripSync">Sync all trips with Drive</button></div><p id="tripSyncStatus" class="hint" role="status"></p></div>
+</section>
 <section id="cloudScreen" class="workspace-page" hidden><div class="page-heading"><h2>Cloud files</h2><p>Browse your connected accounts and choose exactly where your backups go.</p></div>
 <div class="cloud-explorer"><div class="cloud-toolbar"><label for="cloudRemote">Account</label><select id="cloudRemote"></select><button id="cloudRefresh">Refresh</button><button id="cloudUp">Up one folder</button><button id="cloudSettings">Connect account</button><span class="spacer"></span><button id="cloudUse" class="primary">Use this folder for backups</button></div>
 <div id="cloudPath" class="cloud-path" aria-label="Cloud folder breadcrumb"></div>
@@ -580,7 +598,7 @@ button:not(.primary),select,input:not([type=checkbox]):not([type=range]){border-
 <div id="jobList" class="job-list"></div><div class="queue-heading"><button id="jobPrev">Previous</button><small id="jobPage" class="hint"></small><button id="jobNext">Next</button></div>
 </div>
 </div></details></section>
-<footer class="bottom" id="footer" hidden><div id="progressWrap" class="progressline" hidden><progress id="progress" value="0" max="1"></progress><span id="progressText"></span></div><div class="bottom-main"><div class="totals"><strong id="selected">0 photos selected</strong><div class="destination" id="folder">Destination: ~/Pictures/Sony-A6000</div></div><div class="download-controls"><label class="destination-choice" for="backupChoice">Save to<select id="backupChoice"><option value="local">This computer only</option><option value="drive">This computer + cloud backup</option><option value="later">This computer + queue for later</option></select></label><button id="quickCloud" hidden>Set up cloud backup</button><button id="cancel" hidden>Stop after current</button><button class="primary" id="download" disabled>Download selected</button></div></div></footer>
+<footer class="bottom" id="footer" hidden><div id="progressWrap" class="progressline" hidden><progress id="progress" value="0" max="1"></progress><span id="progressText"></span></div><div class="bottom-main"><div class="totals"><strong id="selected">0 photos selected</strong><div class="destination" id="folder">Destination: ~/Pictures/Sony-A6000</div></div><div class="download-controls"><label class="destination-choice" for="backupChoice">Save to<select id="backupChoice"><option value="local">This computer only</option><option value="drive">This computer + cloud backup</option><option value="later">This computer + queue for later</option><option value="direct" id="directOption" disabled>Cloud only (USB)</option></select></label><button id="quickCloud" hidden>Set up cloud backup</button><button id="cancel" hidden>Stop after current</button><button class="primary" id="download" disabled>Download selected</button></div></div></footer>
 <dialog id="libPreview" class="library-preview"><div class="queue-heading"><div><b id="libPreviewTitle"></b><p class="hint" id="libPreviewPosition"></p></div><span class="spacer"></span><a id="libOriginal" download>Download original</a><button id="libPrev">Previous</button><button id="libNext">Next</button><button id="libOpenLocal">Open original in viewer</button><button id="libClose">Close</button></div><div class="library-preview-stage"><img id="libImage" alt="" hidden><video id="libVideo" controls preload="metadata" hidden></video><p id="libUnsupported" hidden>Preview unavailable for this format. Download the original to open in a compatible viewer.</p></div><p id="libDetails" class="hint"></p></dialog>
 <dialog id="modal"><div class="previewbar"><div class="preview-title"><b id="previewTitle"></b><span id="previewPosition"></span></div><button id="original">Full-res preview</button><button id="toggle">Select</button><button id="close">Close</button></div><div class="preview-stage"><button id="prev" aria-label="Previous photo">‹</button><img id="preview" alt="Photo preview"><video id="usbPreviewVideo" controls playsinline preload="metadata" hidden style="max-width:100%;max-height:72vh"></video><button id="next" aria-label="Next photo">›</button></div><div class="preview-meta"><span id="previewMeta"></span><span>← / → to browse · Space to select · Esc to close</span></div></dialog>
 <dialog id="localDialog"><div class="local-dialog-inner"><div class="queue-heading"><div><h3>Add saved media</h3><p class="hint">Only files already saved in the import folder. AirMTP inbox files are excluded.</p></div><button id="localClose">Close</button></div><input id="localSearch" type="search" placeholder="Search local files"><div class="queue-heading"><button id="localAll">Select this page</button><button id="localClear">Clear selection</button><span id="localTotal" class="hint"></span></div><div class="local-list" id="localList"></div><div class="queue-heading"><button id="localPrev">Previous</button><span class="hint" id="localPage"></span><button id="localNext">Next</button></div><div id="localMessage" class="hint" role="status"></div><div class="queue-heading"><span id="localSelected" class="hint"></span><span class="spacer"></span><button class="primary" id="localAdd">Add selected to queue</button></div></div></dialog>
@@ -616,7 +634,7 @@ function compareDate(a,b,asc=false){if(!a.day&&!b.day)return compareName(a,b);if
 function getFiltered(){const q=$('search').value.trim().toLowerCase(), sf=$('savedFilter').value;const rows=photos.filter(p=>dateMatch(p)&&(!$('mediaFilter').value||$('mediaFilter').value==='all'||(p.media||'jpeg')===$('mediaFilter').value)&&(p.name+' '+(p.relative||'')).toLowerCase().includes(q)&&(currentMode!=='usb'||!$('usbFolderFilter').value||(p.relative||'').startsWith($('usbFolderFilter').value+'/'))&&(sf==='all'||(sf==='new'&&p.import_status==='new')||(sf==='saved'&&p.import_status==='saved')||(sf==='match'&&p.import_status==='match')||(sf==='selected'&&picked.has(p.id))));const sort=$('sort').value;rows.sort((a,b)=>{if(sort==='oldest')return compareDate(a,b,true);if(sort==='name')return compareName(a,b);if(sort==='namedesc')return compareName(b,a);if(sort==='largest'||sort==='smallest'){if(!a.size&&b.size)return 1;if(a.size&&!b.size)return -1;return (sort==='largest'?b.size-a.size:a.size-b.size)||compareName(a,b)}if(sort==='selected')return Number(picked.has(b.id))-Number(picked.has(a.id))||compareDate(a,b);return compareDate(a,b)});if($('group').checked)rows.sort((a,b)=>{if(!a.day&&!b.day)return 0;if(!a.day)return 1;if(!b.day)return -1;return sort==='oldest'?a.day.localeCompare(b.day):b.day.localeCompare(a.day)});return rows}
 function updateDates(){latestDay=dates()[0]||'';const counts=new Map();for(const p of photos)if(p.day)counts.set(p.day,(counts.get(p.day)||0)+1);document.querySelectorAll('.date-option').forEach(b=>{b.classList.toggle('active',b.dataset.range===range);b.setAttribute('aria-pressed',String(b.dataset.range===range));b.querySelector('.n').textContent=b.dataset.range==='custom'?'':photos.filter(p=>dateMatch(p,b.dataset.range)).length});$('customRange').hidden=range!=='custom';const recent=$('recentDates');recent.replaceChildren();for(const day of [...counts.keys()].sort().reverse().slice(0,12)){let b=document.createElement('button');b.classList.toggle('active',range==='day'&&rangeDay===day);b.setAttribute('aria-pressed',String(range==='day'&&rangeDay===day));b.append(document.createTextNode(prettyDay(day)),Object.assign(document.createElement('span'),{textContent:counts.get(day)}));b.onclick=()=>{range='day';rangeDay=day;filterChanged()};recent.append(b)}if(!counts.size)recent.textContent=connected?'No capture dates reported.':'Connect to view dates.'}
 function badge(p){return p.import_status==='saved'?'Saved':p.import_status==='match'?'Possible match':''}
-function updateSelection(){ updateQuick(); $('download').textContent=$('queueUploads').checked?'Save & queue backup':['airmtp','dji','usb'].includes(currentMode)?'Save selected originals':'Save selected photos'; $('transferMode').disabled=busy;$('djiScan').disabled=busy;$('djiDevice').disabled=busy;for(const id of ['usbScan','usbMount','usbDevice','usbSource','usbAlbum','usbTree','usbSkip','usbCloudFolder','usbBrowseCloud','usbAll','usbFolderFilter'])$(id).disabled=busy; for(const id of ['airPath','airIP','airStart','airEnd','airJpeg','airRaw','airVideo','airOther','airDatePreset'])$(id).disabled=busy;const selected=photos.filter(p=>picked.has(p.id)), visibleCount=filtered.filter(p=>picked.has(p.id)).length, hidden=selected.length-visibleCount;const estimate=sizeEstimate(selected);$('selected').textContent=selected.length+' file'+(selected.length===1?'':'s')+' selected'+(estimate?' · '+estimate:'')+(hidden?' · '+hidden+' outside filter':'');$('folder').textContent='Destination: '+folder+(currentMode==='usb'&&$('usbAlbum').value.trim()?'/'+$('usbAlbum').value.trim():'')+($('dateFolders').checked?'/[capture date]':'');$('download').disabled=busy||!connected||!selected.length;$('clear').disabled=busy||!selected.length;$('all').disabled=busy||!filtered.length||visibleCount===filtered.length;$('unselect').disabled=busy||!visibleCount;$('invert').disabled=busy||!filtered.length;$('connect').disabled=busy;$('address').disabled=busy;$('dateFolders').disabled=busy;$('toggle').disabled=busy;$('toggle').textContent=picked.has(previewId)?'Deselect':'Select';document.querySelectorAll('.choose').forEach(c=>{c.checked=picked.has(+c.dataset.id);c.disabled=busy;c.closest('.tile').classList.toggle('selected',c.checked)});document.querySelectorAll('.group-select').forEach(b=>{const list=filtered.filter(p=>(p.day||'')===b.dataset.day);const selected=list.every(p=>picked.has(p.id));b.textContent=selected?'Deselect date':'Select date';b.disabled=busy})}
+function updateSelection(){ updateQuick();updateTripImport(); $('download').textContent=$('backupChoice').value==='direct'?'Upload originals directly':$('queueUploads').checked?'Save & queue backup':['airmtp','dji','usb'].includes(currentMode)?'Save selected originals':'Save selected photos'; $('transferMode').disabled=busy;$('djiScan').disabled=busy;$('djiDevice').disabled=busy;for(const id of ['usbScan','usbMount','usbDevice','usbSource','usbAlbum','usbTree','usbSkip','usbCloudFolder','usbBrowseCloud','usbAll','usbFolderFilter'])$(id).disabled=busy; for(const id of ['airPath','airIP','airStart','airEnd','airJpeg','airRaw','airVideo','airOther','airDatePreset'])$(id).disabled=busy;const selected=photos.filter(p=>picked.has(p.id)), visibleCount=filtered.filter(p=>picked.has(p.id)).length, hidden=selected.length-visibleCount;const estimate=sizeEstimate(selected);$('selected').textContent=selected.length+' file'+(selected.length===1?'':'s')+' selected'+(estimate?' · '+estimate:'')+(hidden?' · '+hidden+' outside filter':'');$('folder').textContent='Destination: '+($('backupChoice').value==='direct'?$('remoteProfile').value+':'+$('remoteFolder').value:folder)+(currentMode==='usb'&&$('usbAlbum').value.trim()?'/'+$('usbAlbum').value.trim():'')+($('dateFolders').checked?'/[capture date]':'');$('download').disabled=busy||!connected||!selected.length;$('clear').disabled=busy||!selected.length;$('all').disabled=busy||!filtered.length||visibleCount===filtered.length;$('unselect').disabled=busy||!visibleCount;$('invert').disabled=busy||!filtered.length;$('connect').disabled=busy;$('address').disabled=busy;$('dateFolders').disabled=busy;$('toggle').disabled=busy;$('toggle').textContent=picked.has(previewId)?'Deselect':'Select';document.querySelectorAll('.choose').forEach(c=>{c.checked=picked.has(+c.dataset.id);c.disabled=busy;c.closest('.tile').classList.toggle('selected',c.checked)});document.querySelectorAll('.group-select').forEach(b=>{const list=filtered.filter(p=>(p.day||'')===b.dataset.day);const selected=list.every(p=>picked.has(p.id));b.textContent=selected?'Deselect date':'Select date';b.disabled=busy})}
 function selectionChanged(){if($('savedFilter').value==='selected'||$('sort').value==='selected'){render()}else updateSelection()}
 function pick(id,checked,shift=false){if(busy)return;if(shift&&lastPick!==null){const a=filtered.findIndex(x=>x.id===lastPick),b=filtered.findIndex(x=>x.id===id);if(a>=0&&b>=0){for(const p of filtered.slice(Math.min(a,b),Math.max(a,b)+1))checked?picked.add(p.id):picked.delete(p.id)}else checked?picked.add(id):picked.delete(id)}else checked?picked.add(id):picked.delete(id);lastPick=id;selectionChanged()}
 function photoUrl(p,kind){return 'photo/'+p.id+'/'+kind+'?v='+sequence}
@@ -632,9 +650,9 @@ document.querySelectorAll('.date-option').forEach(b=>b.onclick=()=>{range=b.data
 $('connect').onclick=async()=>{const mode=$('transferMode').value||'smartphone';if(mode==='usb'&&!$('usbSource').value.trim()){notice('Find connected storage or enter the mounted camera folder.','error');return}if(mode==='dji'&&!$('djiDevice').value){notice('Discover and choose your DJI camera first.','error');return}if(mode==='dji'&&!confirm('Allow the DJI engine to pair and switch this laptop to the camera Wi-Fi? Internet may temporarily disconnect.'))return;if(mode!=='inbox'&&!systemLoaded){notice('Wait for network settings to load, or click Refresh setup.','error');return}if(!['inbox','usb'].includes(mode)&&prefs().manage_vpn&&lastSystem?.vpn?.state!=='disconnected'&&!confirm('Temporarily disconnect NordVPN if needed, then restore it after camera use? Other connections may be unprotected until restored.'))return;const types=[['airJpeg','jpeg'],['airRaw','raw'],['airVideo','video'],['airOther','other']].filter(x=>$(x[0]).checked).map(x=>x[1]);if(mode==='airmtp')updateAirDates();if(mode==='airmtp'&&!types.length){notice('Choose at least one file type.','error');return}if(mode==='airmtp'&&$('airDatePreset').value==='all'&&!confirm('Import every matching file from the card to the local inbox? This can use substantial disk space.'))return;if(picked.size&&!confirm('Refresh the camera library? Current selection will be cleared.'))return;busy=true;if(['airmtp','dji','usb'].includes(mode)){importDismissed=false;renderImportActivity({active:true,mode,stage:mode==='usb'?'Scanning USB storage':mode==='dji'?'Preparing DJI wireless':'Preparing network and AirMTP'});}$('connect').disabled=true;connected=false;photos=[];picked.clear();sequence++;limit=160;applyGalleryDefaults();$('search').value='';connection('Connecting…','working');notice(mode==='airmtp'?'Importing originals with AirMTP. See live activity above.':mode==='inbox'?'Opening local originals…':mode==='usb'?'Reading camera folders. No network changes…':'Preparing Wi-Fi and VPN, then reading the camera library. Large cards may take a minute.');workflowButtons();updateDates();render();try{const data=await api('connect',{address:$('address').value.trim(),preferences:prefs(),mode,usb_source:$('usbSource').value.trim(),dji_address:$('djiDevice').value,airmtp:{ip:$('airIP').value||'auto',path:$('airPath').value||'',start:$('airStart').value||'',end:$('airEnd').value||'',types}});photos=data.photos;folder=data.folder;currentMode=data.mode||'smartphone';connected=true;usbFolders();connection(currentMode==='airmtp'?'Local originals ready':'Connected · '+data.address,'connected');$('connect').textContent=mode==='airmtp'?'Import another batch':mode==='inbox'?'Refresh inbox':mode==='usb'?'Refresh camera files':'Refresh library';notice((currentMode==='airmtp'?'Local originals ready. Select files to save and optionally back up. RAW and video use format tiles.':'Camera library loaded. Select photos, or click a thumbnail for a preview.')+(data.warning?'\n'+data.warning:''),data.warning?'error':'success')}catch(e){connection('Connection failed','');notice(e.message,'error');if(['airmtp','dji','usb'].includes(mode))renderImportActivity({...(workStatus?.import_activity||{}),active:false,stage:'Import failed',error:e.message})}finally{busy=false;updateDates();render();configDirty=false;await refreshSystem(true)}};
 $('address').addEventListener('keydown',e=>{if(e.key==='Enter'&&!busy)$('connect').click()});
 $('cancel').onclick=()=>{stop=true;$('cancel').disabled=true;$('cancel').textContent='Stopping…'};
-$('download').onclick=async()=>{if(busy)return;const rows=photos.filter(p=>picked.has(p.id));if($('queueUploads').checked&&!$('remoteProfile').value){openPanel('workflowPanel');workMessage('Choose or connect a cloud destination, or choose This computer only.',true);return;}if(!rows.length)return;const outside=rows.filter(p=>!filtered.some(f=>f.id===p.id)).length;if(outside&&!confirm('Download all '+rows.length+' selected photos, including '+outside+' outside the current filter?'))return;busy=true;stop=false;updateSelection();const bar=$('progress');$('progressWrap').hidden=false;bar.max=rows.length;bar.value=0;$('progressText').textContent='0 / '+rows.length;$('cancel').hidden=false;$('cancel').disabled=false;$('cancel').textContent='Stop after current';let failures=[],warnings=[],done=0,saved=0,bytes=0,reused=0;const start=performance.now(),dateFolders=$('dateFolders').checked,queueUpload=$('queueUploads').checked,album=currentMode==='usb'?$('usbAlbum').value.trim():'',keepTree=$('usbTree').checked,skipIdentical=$('usbSkip').checked;workflowButtons();try{await savePrefs()}catch(e){busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;updateSelection();workflowButtons();notice(e.message,'error');return}
-for(const p of rows){if(stop)break;notice('Downloading '+(done+1)+' of '+rows.length+': '+p.name);try{const result=await api('save',{id:p.id,date_folders:dateFolders,queue_upload:queueUpload,album,keep_tree:keepTree,skip_identical:currentMode==='usb'&&skipIdentical});p.import_status='saved';picked.delete(p.id);saved++;if(result.reused)reused++;else bytes+=result.bytes||0;if(result.warning)warnings.push(result.warning)}catch(e){failures.push(p.name+': '+e.message)}done++;bar.value=done;const speed=bytes/Math.max(1,(performance.now()-start)/1000);$('progressText').textContent=done+' / '+rows.length+(speed?' · '+fileSize(speed)+'/s avg':'');updateSelection()}
-if(['smartphone','dji'].includes(currentMode)&&$('restoreAfter').checked&&(saved>0||stop)&&(!workStatus?.manual_network||currentMode==='dji')){notice('Local downloads complete. Restoring internet and NordVPN…');try{await restoreInternet()}catch(e){warnings.push('Restore internet: '+e.message);workMessage(e.message,true)}}busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;render();workflowButtons();await pollWorkflow();const rest=rows.length-done;if(workStatus?.manual_network&&['smartphone','dji'].includes(currentMode))warnings.push('Reconnect normal Wi-Fi and VPN, then click Confirm internet restored to allow uploads.');notice('Saved '+saved+' of '+rows.length+' photos'+(reused?' ('+reused+' reused)':'')+(bytes?' ('+fileSize(bytes)+')':'')+'.'+(rest?' Stopped with '+rest+' remaining.':'')+(failures.length?'\n'+failures.join('\n'):'')+(warnings.length?'\n'+[...new Set(warnings)].join('\n'):''),failures.length||warnings.length?'error':'success')};
+$('download').onclick=async()=>{if(busy)return;const rows=photos.filter(p=>picked.has(p.id));if(($('queueUploads').checked||$('backupChoice').value==='direct')&&!$('remoteProfile').value){openPanel('workflowPanel');workMessage('Choose or connect a cloud destination, or choose This computer only.',true);return;}if(!rows.length)return;const direct=$('backupChoice').value==='direct';if(direct&&currentMode!=='usb'){notice('Direct uploads require USB mode.','error');return}if(direct&&!confirm('Upload directly to Drive without keeping a local copy? Keep the camera connected until verified.'))return;const trip=activeTrip,tripNote=$('importTripNote').value.trim(),syncTrip=$('importTripSync').checked;const destination=$('backupChoice').value;const outside=rows.filter(p=>!filtered.some(f=>f.id===p.id)).length;if(outside&&!confirm('Download all '+rows.length+' selected photos, including '+outside+' outside the current filter?'))return;busy=true;stop=false;updateSelection();const bar=$('progress');$('progressWrap').hidden=false;bar.max=rows.length;bar.value=0;$('progressText').textContent='0 / '+rows.length;$('cancel').hidden=false;$('cancel').disabled=false;$('cancel').textContent='Stop after current';let failures=[],warnings=[],done=0,saved=0,bytes=0,reused=0;const start=performance.now(),dateFolders=$('dateFolders').checked,queueUpload=$('queueUploads').checked,album=currentMode==='usb'?$('usbAlbum').value.trim():trip?.data.album||'',keepTree=$('usbTree').checked,skipIdentical=$('usbSkip').checked;workflowButtons();try{await savePrefs()}catch(e){busy=false;$('cancel').hidden=true;$('progressWrap').hidden=true;updateSelection();workflowButtons();notice(e.message,'error');return}
+for(const p of rows){if(stop)break;notice((direct?'Uploading ':'Downloading ')+(done+1)+' of '+rows.length+': '+p.name);try{const result=await api('save',{id:p.id,date_folders:dateFolders,queue_upload:queueUpload,album,keep_tree:keepTree,skip_identical:currentMode==='usb'&&skipIdentical,direct});if(!direct)p.import_status='saved';picked.delete(p.id);saved++;if(result.reused)reused++;else bytes+=result.bytes||0;if(result.warning)warnings.push(result.warning)}catch(e){failures.push(p.name+': '+e.message)}done++;bar.value=done;const speed=bytes/Math.max(1,(performance.now()-start)/1000);$('progressText').textContent=done+' / '+rows.length+(speed?' · '+fileSize(speed)+'/s avg':'');updateSelection()}
+if(['smartphone','dji'].includes(currentMode)&&$('restoreAfter').checked&&(saved>0||stop)&&(!workStatus?.manual_network||currentMode==='dji')){notice('Local downloads complete. Restoring internet and NordVPN…');try{await restoreInternet()}catch(e){warnings.push('Restore internet: '+e.message);workMessage(e.message,true)}}if(trip&&saved){try{const d=await api('trip-batch',{id:trip.trip_id,base:trip.revision,batch:{mode:currentMode,destination:direct?'direct':destination||'local',album,cloud_parent:$('remoteFolder').value,selected:rows.length,completed:saved,failed:failures.length,bytes,note:tripNote}});activeTrip=d.trip;trips=d.trips;$('importTripNote').value='';if(syncTrip&&tripSyncLocation.remote){const synced=await api('trip-sync',{remote:tripSyncLocation.remote,folder:tripSyncLocation.folder,push:true});trips=synced.trips;const g=tripGroup(activeTrip.trip_id);activeTrip=g?.versions.length===1?g.versions[0]:null;if(!activeTrip)warnings.push('Trip metadata synced with conflicting edits. Open Trips to resolve.')}}catch(e){warnings.push('Trip history/sync: '+e.message)}}busy=false;updateTripImport();$('cancel').hidden=true;$('progressWrap').hidden=true;render();workflowButtons();await pollWorkflow();const rest=rows.length-done;if(workStatus?.manual_network&&['smartphone','dji'].includes(currentMode))warnings.push('Reconnect normal Wi-Fi and VPN, then click Confirm internet restored to allow uploads.');notice((direct?'Verified cloud uploads: ':'Saved ')+saved+' of '+rows.length+' files'+(reused?' ('+reused+' reused)':'')+(bytes?' ('+fileSize(bytes)+')':'')+'.'+(rest?' Stopped with '+rest+' remaining.':'')+(failures.length?'\n'+failures.join('\n'):'')+(warnings.length?'\n'+[...new Set(warnings)].join('\n'):''),failures.length||warnings.length?'error':'success')};
 let systemLoaded=false,systemInFlight=false,pollInFlight=false,workStatus=null,configDirty=false;
 const workflowFields=['manageWifi','manageVpn','restoreAfter','cameraProfile','internetProfile','remoteProfile','remoteFolder','queueUploads','autoUpload'];
 function prefs(){return {manage_wifi:$('manageWifi').checked,manage_vpn:$('manageVpn').checked,restore_after:$('restoreAfter').checked,camera_uuid:$('cameraProfile').value,internet_uuid:$('internetProfile').value,remote:$('remoteProfile').value,remote_folder:$('remoteFolder').value.trim()||'Sony-A6000',queue_uploads:$('queueUploads').checked,auto_upload:$('autoUpload').checked,ui:collectUi()}}
@@ -672,7 +690,7 @@ function renderImportActivity(a){
  $('importSpeed').textContent=a.speed?fileSize(a.speed)+'/s':'—';
  $('importElapsed').textContent=Math.floor((a.elapsed||0)/60)+'m '+((a.elapsed||0)%60)+'s';
  $('importFile').textContent=a.file?'Latest file: '+a.file:'';
- $('importAdvice').textContent=['dji','usb'].includes(a.mode)?(a.error||(a.active?(a.total?'Receiving '+fileSize(a.bytes||0)+' of '+fileSize(a.total)+' ('+Math.floor(100*(a.bytes||0)/a.total)+'%). Keep camera connected.':a.mode==='usb'?'Reading camera folders. Keep the USB cable connected.':'Approve pairing on the camera if prompted. Keep Bluetooth and Wi-Fi enabled.'):'Transfer activity finished.')):a.error||(!a.active?(a.stage==='Import complete'?'Batch ready. Choose the originals to save in Import, or open the Originals inbox.':''):(a.idle>=20?'No new output or file growth for '+a.idle+'s. Check the camera is on the same normal Wi-Fi, not DIRECT. Verify Send to Computer registration and NordVPN local network access.':a.bytes?'Receiving data. Total size is not yet known. Keep the camera awake.':'Waiting for discovery or the camera file list. Keep Send to Computer open.'));
+ $('importAdvice').textContent=['dji','usb'].includes(a.mode)?(a.error||(a.active?(a.total?((a.direction==='upload'?'Uploading ':'Receiving ')+fileSize(a.bytes||0))+' of '+fileSize(a.total)+' ('+Math.floor(100*(a.bytes||0)/a.total)+'%). Keep camera connected.':a.mode==='usb'?'Reading camera folders. Keep the USB cable connected.':'Approve pairing on the camera if prompted. Keep Bluetooth and Wi-Fi enabled.'):'Transfer activity finished.')):a.error||(!a.active?(a.stage==='Import complete'?'Batch ready. Choose the originals to save in Import, or open the Originals inbox.':''):(a.idle>=20?'No new output or file growth for '+a.idle+'s. Check the camera is on the same normal Wi-Fi, not DIRECT. Verify Send to Computer registration and NordVPN local network access.':a.bytes?'Receiving data. Total size is not yet known. Keep the camera awake.':'Waiting for discovery or the camera file list. Keep Send to Computer open.'));
  $('importLog').textContent=a.log||(a.mode==='usb'?'USB storage activity':a.mode==='dji'?'DJI wireless activity':'Waiting for AirMTP output…');
  $('importBar').hidden=!a.active;if(['dji','usb'].includes(a.mode)&&a.total){$('importBar').max=a.total;$('importBar').value=a.bytes||0}else{$('importBar').removeAttribute('value');$('importBar').max=100}
  $('cancelImport').hidden=!a.active||a.stage==='Restoring internet';
@@ -763,6 +781,7 @@ function chooseMode(){
  if(m!==lastMode&&picked.size&&!confirm('Switch mode and clear the current selection? Saved files will stay unchanged.')){$('transferMode').value=lastMode;return}
  if(m!==lastMode){clearModeGallery();lastMode=m;$('prefMode').value=m;if(!modeSetups[m]){$('queueUploads').checked=false;$('autoUpload').checked=false;syncBackupChoice()}}
  try{if(modeSetups[m])applyModeSetup(modeSetups[m]);else{updateMode();updateDates();render()}}catch(e){$('queueUploads').checked=false;$('autoUpload').checked=false;syncBackupChoice();updateMode();notice(e.message+' Local-only selected until you edit the setup.','error')}
+ if(activeTrip){if(m==='usb'&&activeTrip.data.album)$('usbAlbum').value=activeTrip.data.album;if(activeTrip.data.cloud_parent){$('remoteFolder').value=activeTrip.data.cloud_parent;syncLibraryDestination()}configDirty=true;updateSelection()}
 }
 $('reuseModeSetup').onclick=()=>{if(modeLocked())return;const p=modeSetups[$('transferMode').value];if(p)try{applyModeSetup(p);notice('Saved mode settings loaded.','success')}catch(e){notice(e.message,'error')}};
 $('saveModeSetup').onclick=async()=>{if(modeLocked())return;try{const p=currentModeValues();modeSetups=(await api('mode-setups',{action:'save',mode:p.ui.mode,values:p})).setups;updateModeSummary();$('profileStatus').textContent='Settings saved for '+modeLabels[p.ui.mode]}catch(e){$('profileStatus').textContent=e.message}};
@@ -839,21 +858,21 @@ $('wizardCloudSettings').onclick=()=>{$('setupWizard').close();openPanel('workfl
 $('wizardRefresh').onclick=async()=>{await refreshSystem(true);const m=$('wizardMode').value;const p=lastSystem?.profiles||[];fillSelect($('wizardCameraProfile'),p.filter(x=>x.kind==='wifi'&&x.camera).map(x=>({value:x.uuid,label:x.name})),$('wizardCameraProfile').value,'Auto-detect saved DIRECT Wi-Fi');fillSelect($('wizardInternet'),p.filter(x=>!x.camera).map(x=>({value:x.uuid,label:x.name})),$('wizardInternet').value,'Remember normal Wi-Fi automatically');fillSelect($('wizardRemote'),(lastSystem?.remotes||[]).map(x=>({value:x,label:x})),$('wizardRemote').value,'Choose cloud account');wizardRender()};
 $('openWizard').onclick=showWizard;
 
-function syncBackupChoice(){$('backupChoice').value=$('queueUploads').checked?($('autoUpload').checked?'drive':'later'):'local'}
-function updateQuick(){const usb=$('transferMode').value==='usb';$('usbQuickPick').hidden=!usb;$('usbStats').hidden=!usb;if(usb){const counts={};for(const p of photos){const k=p.media||'other';counts[k]=(counts[k]||0)+1}const stats=$('usbStats');stats.replaceChildren();for(const [k,label] of [['jpeg','JPEG'],['raw','RAW'],['video','Videos'],['other','Other']]){const span=document.createElement('span');span.textContent=label+' '+(counts[k]||0);stats.append(span)}const total=document.createElement('span');total.textContent=fileSize(photos.reduce((n,p)=>n+p.size,0));stats.append(total);$('usbPick').disabled=busy||!connected||!filtered.length;$('usbPickType').disabled=busy;usbDestination();$('usbAll').hidden=false;$('usbAll').disabled=busy||!connected||!photos.length;}
+function syncBackupChoice(){if($('backupChoice').value==='direct'&&$('transferMode').value==='usb'&&!$('queueUploads').checked)return;$('backupChoice').value=$('queueUploads').checked?($('autoUpload').checked?'drive':'later'):'local'}
+function updateQuick(){const usb=$('transferMode').value==='usb';$('directOption').disabled=!usb;if(!usb&&$('backupChoice').value==='direct')syncBackupChoice();$('usbQuickPick').hidden=!usb;$('usbStats').hidden=!usb;if(usb){const counts={};for(const p of photos){const k=p.media||'other';counts[k]=(counts[k]||0)+1}const stats=$('usbStats');stats.replaceChildren();for(const [k,label] of [['jpeg','JPEG'],['raw','RAW'],['video','Videos'],['other','Other']]){const span=document.createElement('span');span.textContent=label+' '+(counts[k]||0);stats.append(span)}const total=document.createElement('span');total.textContent=fileSize(photos.reduce((n,p)=>n+p.size,0));stats.append(total);$('usbPick').disabled=busy||!connected||!filtered.length;$('usbPickType').disabled=busy;usbDestination();$('usbAll').hidden=false;$('usbAll').disabled=busy||!connected||!photos.length;}
  updateModeSummary();$('quickStages').hidden=!busy&&!connected;
- const c=workStatus?.counts||{}, hasLibrary=photos.length>0, active=Boolean(workStatus?.camera_active||workStatus?.recovery), cloud=$('queueUploads').checked, remote=$('remoteProfile').value;
+ const c=workStatus?.counts||{}, hasLibrary=photos.length>0, active=Boolean(workStatus?.camera_active||workStatus?.recovery), cloud=$('queueUploads').checked||$('backupChoice').value==='direct', remote=$('remoteProfile').value;
  $('layout').classList.toggle('no-library',!hasLibrary);$('footer').classList.toggle('no-library',!hasLibrary);$('filterPanel').hidden=!hasLibrary;$('galleryTools').hidden=!hasLibrary;$('selectionTools').hidden=!hasLibrary;
  $('stageConnect').className='stage '+(connected?'done':'active');$('stageChoose').className='stage '+(connected?(picked.size?'done':'active'):'');$('stageSave').className='stage '+(connected&&picked.size?'active':'');
  $('stageConnection').textContent=connected?'Library ready':busy?'Connecting or importing…':'Choose a transfer method';
  $('stageSelection').textContent=picked.size?picked.size+' selected':'Select the files you want';
- $('stageDestination').textContent=cloud?(remote?'Local + '+remote:'Cloud setup needed'):'Save on this computer';
+ $('stageDestination').textContent=cloud?(remote?($('backupChoice').value==='direct'?'Cloud only: ':'Local + ')+remote:'Cloud setup needed'):'Save on this computer';
  $('quickCloud').hidden=!cloud||Boolean(remote);$('backupChoice').disabled=busy;$('selectNew').disabled=busy||!connected||!filtered.some(p=>p.import_status==='new');
  $('quickRecovery').hidden=!active;$('quickRestore').disabled=busy;$('quickRestore').textContent=workStatus?.manual_network?'Confirm internet restored':'Restore internet';
  $('quickRecoveryText').textContent=workStatus?.manual_network?'After reconnecting Wi-Fi and VPN, confirm here.':'Finish camera mode to restore your usual connection and resume backups.';
  const waiting=(c.pending||0)+(c.uploading||0);$('uploadBadge').textContent=waiting?String(waiting):'';$('queueSummary').textContent=(c.failed||0)?c.failed+' failed':waiting?waiting+' waiting / active':(c.uploaded||0)?c.uploaded+' verified':'No uploads';
 }
-$('backupChoice').onchange=()=>{const choice=$('backupChoice').value;$('queueUploads').checked=choice!=='local';$('autoUpload').checked=choice==='drive';configDirty=true;if(choice!=='local'&&!$('remoteProfile').value)openPanel('workflowPanel');updateSelection()};
+$('backupChoice').onchange=()=>{const choice=$('backupChoice').value;$('queueUploads').checked=choice!=='local'&&choice!=='direct';$('autoUpload').checked=choice==='drive';configDirty=true;if(choice!=='local'&&!$('remoteProfile').value)openPanel('workflowPanel');updateSelection()};
 function openPanel(id){if(id==='workflowPanel')setView('settings');else if(id==='uploadPanel')setView('uploads');const panel=$(id);panel.open=true;panel.scrollIntoView?.({block:'start',behavior:'smooth'})}
 $('quickCloud').onclick=()=>openPanel('workflowPanel');
 $('showSettings').onclick=()=>{$('workflowPanel').open?$('workflowPanel').open=false:openPanel('workflowPanel')};
@@ -865,7 +884,7 @@ $('airDatePreset').onchange=updateAirDates;
 function updateMode(){updateModeSummary();const mode=$('transferMode').value||'smartphone';$('airPanel').hidden=mode!=='airmtp';$('djiPanel').hidden=mode!=='dji';$('usbPanel').hidden=mode!=='usb';$('usbFolderFilter').hidden=mode!=='usb';$('usbAll').hidden=mode!=='usb';$('usbCloudFolder').value=$('remoteFolder').value;usbDestination();if(mode==='airmtp')updateAirDates();$('address').hidden=mode!=='smartphone';$('connect').textContent=mode==='airmtp'?'Import originals':mode==='inbox'?'Open local inbox':mode==='dji'?'Connect DJI camera':mode==='usb'?'Browse USB files':'Connect camera';$('modeHelp').textContent=mode==='airmtp'?'On the camera, choose Send to Computer. Both devices must be on the same home Wi-Fi.':mode==='inbox'?'Browse previous AirMTP imports without connecting a camera.':mode==='usb'?'Connect with a data cable or insert a memory card. Browse and copy without changing internet.':mode==='dji'?'Discover your DJI camera using Bluetooth, then connect wirelessly and select the originals you want.':'On the camera, choose Send to Smartphone, then Select on Smartphone. Join its DIRECT Wi-Fi once if needed.';if(!busy&&!connected)notice('');}
 $('transferMode').onchange=chooseMode;
 function usbFolders(){const paths=new Set();for(const p of photos){const dir=(p.relative||'').split('/').slice(0,-1);for(let i=1;i<=dir.length;i++)paths.add(dir.slice(0,i).join('/'))}fillSelect($('usbFolderFilter'),[...paths].sort().map(x=>({value:x,label:x})),'','All camera folders')}
-function usbDestination(){const album=$('usbAlbum').value.trim();const parent=$('remoteFolder').value.trim()||'Sony-A6000';$('usbDestination').textContent='Local: '+folder+(album?'/'+album:'')+' · Cloud: '+parent+(album?'/'+album:'')+($('usbTree').checked?' / camera folders':'')}
+function usbDestination(){const album=$('usbAlbum').value.trim();const parent=$('remoteFolder').value.trim()||'Sony-A6000';$('usbDestination').textContent=($('backupChoice').value==='direct'?'Cloud only: ':'Local: '+folder+(album?'/'+album:'')+' · Cloud: ')+parent+(album?'/'+album:'')+($('usbTree').checked?' / camera folders':'')}
 $('usbFolderFilter').onchange=filterChanged;
 $('usbAlbum').oninput=()=>{configDirty=true;usbDestination();updateSelection()};
 $('usbTree').onchange=()=>{configDirty=true;usbDestination()};
@@ -887,9 +906,36 @@ $('mediaFilter').onchange=()=>filterChanged();
 let libraryRows=[],libraryFiltered=[],libraryPicked=new Set(),libraryLimit=120,libraryLoading=false,libraryPreviewKey=null,libraryLoaded=false,libraryQueueing=false,activeView='library',savedProfiles={};
 function libUrl(p,kind){return 'library-file/'+p.key+'/'+kind}
 function libFolder(p){return p.path.includes('/')?p.path.slice(0,p.path.lastIndexOf('/')):'(Root)'}
-function setView(name){if((busy||libraryQueueing)&&name==='library')return false;activeView=name;$('libraryScreen').hidden=name!=='library';$('layout').hidden=name!=='import';$('footer').hidden=name!=='import';$('settingsScreen').hidden=name!=='settings';$('uploadsScreen').hidden=name!=='uploads';$('cloudScreen').hidden=name!=='cloud';for(const [id,v] of [['navLibrary','library'],['navImport','import'],['showSettings','settings'],['showUploads','uploads'],['navCloud','cloud']])$(id).setAttribute('aria-pressed',String(name===v));return true}
+function setView(name){if((busy||libraryQueueing)&&['library','trips'].includes(name))return false;activeView=name;$('libraryScreen').hidden=name!=='library';$('layout').hidden=name!=='import';$('footer').hidden=name!=='import';$('settingsScreen').hidden=name!=='settings';$('uploadsScreen').hidden=name!=='uploads';$('cloudScreen').hidden=name!=='cloud';$('tripScreen').hidden=name!=='trips';for(const [id,v] of [['navLibrary','library'],['navImport','import'],['showSettings','settings'],['showUploads','uploads'],['navCloud','cloud'],['navTrips','trips']])$(id).setAttribute('aria-pressed',String(name===v));return true}
 async function openLibrary(){if(!setView('library'))return;syncLibraryDestination();await loadLibrary()}
 function openImport(){return setView('import')}
+let trips=[],tripCurrent=null,tripDraft=null,tripSyncLocation={folder:'Camera Library/Trip metadata',remote:''},tripBusy=false,activeTrip=null,tripChanged=false;
+const tripFields={name:'tripName',start:'tripStart',end:'tripEnd',location:'tripLocation',tags:'tripTags',description:'tripDescription',album:'tripAlbum',cloud_parent:'tripParent'};
+function blankTrip(){return {name:'',start:'',end:'',location:'',tags:'',description:'',album:'',cloud_parent:'Camera Library',notes:[],batches:[]}}
+function copyTrip(data){return JSON.parse(JSON.stringify(data))}
+function tripMessage(text){$('tripStatus').textContent=text}
+function tripGroup(id){return trips.find(t=>t.id===id)}
+function tripControls(){const group=tripGroup(tripCurrent?.trip_id);const conflict=(group?.versions.length||0)>1;$('tripConflict').hidden=!conflict;for(const id of ['tripPick','tripNew','tripRefresh','tripSave','tripUse','tripAddNote','tripResolve','tripVersion','tripSync','tripPull','tripRemote','tripSyncFolder'])$(id).disabled=tripBusy||busy; $('tripSave').disabled=tripBusy||busy||conflict;$('tripUse').disabled=tripBusy||busy||conflict||!tripCurrent||tripChanged;$('tripResolve').disabled=tripBusy||busy||!conflict;}
+function renderTripDetails(){if(!tripDraft)return;for(const [key,id] of Object.entries(tripFields))$(id).value=tripDraft[key]||'';const area=$('tripNotes');area.replaceChildren();for(const note of tripDraft.notes){const row=document.createElement('div');row.className='cloud-entry';const text=document.createElement('span');text.textContent=note.kind+(note.target?' · '+note.target:'')+': '+note.text;const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>{readTripFields();tripDraft.notes=tripDraft.notes.filter(n=>n.id!==note.id);tripChanged=true;renderTripDetails()};row.append(text,remove);area.append(row)}if(!tripDraft.notes.length){const el=document.createElement('p');el.className='hint';el.textContent='No notes yet.';area.append(el)}const batches=$('tripBatches');batches.replaceChildren();for(const b of [...tripDraft.batches].reverse()){const row=document.createElement('div');row.className='cloud-entry';const label=document.createElement('span');label.textContent=b.date.slice(0,10)+' · '+b.mode+' · '+b.completed+'/'+b.selected+' files · '+b.destination+(b.note?' · '+b.note:'');const size=document.createElement('span');size.textContent=fileSize(b.bytes);row.append(label,size);batches.append(row)}if(!tripDraft.batches.length){const el=document.createElement('p');el.className='hint';el.textContent='No import batches recorded.';batches.append(el)}$('tripRevision').textContent=tripCurrent?'Saved revision '+tripCurrent.revision.slice(0,8):'New trip';tripControls()}
+function readTripFields(){if(!tripDraft)tripDraft=blankTrip();for(const [key,id] of Object.entries(tripFields))tripDraft[key]=$(id).value.trim();return tripDraft}
+function pickTrip(id,rev=''){const group=tripGroup(id);tripCurrent=group?.versions.find(v=>v.revision===rev)||group?.versions[0]||null;tripDraft=copyTrip(tripCurrent?.data||blankTrip());tripChanged=false;$('tripPick').value=id||'';fillSelect($('tripVersion'),(group?.versions||[]).map(v=>({value:v.revision,label:new Date(v.updated).toLocaleString()+' · '+v.data.name+' · '+v.revision.slice(0,8)})),tripCurrent?.revision||'','Choose version');renderTripDetails()}
+function acceptTrips(result,choose=''){trips=result.trips||[];tripSyncLocation=result.sync||tripSyncLocation;fillSelect($('tripPick'),trips.map(t=>({value:t.id,label:t.versions[0]?.data.name+(t.versions.length>1?' (conflict)':'')})),choose,'New trip');pickTrip(choose);const names=lastSystem?.remotes||[];fillSelect($('tripRemote'),names.map(n=>({value:n,label:n})),tripSyncLocation.remote||$('remoteProfile').value||'','Choose cloud account');$('tripSyncFolder').value=tripSyncLocation.folder||'Camera Library/Trip metadata';if(activeTrip){const group=tripGroup(activeTrip.trip_id);activeTrip=group?.versions.length===1?group.versions[0]:null;updateTripImport()}}
+async function loadTrips(){if(tripBusy||busy)return;tripBusy=true;tripControls();try{acceptTrips(await api('trips',{}),tripCurrent?.trip_id||'');tripMessage('Trip metadata is saved locally. Sync to share it.')}catch(e){tripMessage(e.message)}finally{tripBusy=false;tripControls()}}
+function leaveDraft(){return !tripChanged||confirm('Discard unsaved trip edits?')}
+$('navTrips').onclick=()=>{if(busy)return;if(!setView('trips'))return;if(!tripChanged)return loadTrips()};
+$('tripPick').onchange=()=>{if(leaveDraft())pickTrip($('tripPick').value);else $('tripPick').value=tripCurrent?.trip_id||''};
+$('tripVersion').onchange=()=>{if(leaveDraft())pickTrip(tripCurrent.trip_id,$('tripVersion').value)};
+$('tripNew').onclick=()=>{if(leaveDraft())pickTrip('')};$('tripRefresh').onclick=()=>{if(leaveDraft())return loadTrips()};
+for(const id of Object.values(tripFields))$(id).oninput=()=>{tripChanged=true;tripControls()};
+$('tripAddNote').onclick=()=>{if(!$('tripNoteText').value.trim())return;readTripFields();if(tripDraft.notes.length>=200){tripMessage('Maximum 200 notes per trip.');return}tripDraft.notes.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,12),kind:$('tripNoteKind').value||'trip',target:$('tripNoteTarget').value,text:$('tripNoteText').value});$('tripNoteText').value='';tripChanged=true;renderTripDetails()};
+async function saveTrip(resolve=false){if(tripBusy||busy)return;if(resolve&&!confirm('Make the displayed version current? All previous revisions remain on disk and Drive.'))return;tripBusy=true;tripControls();try{const data=readTripFields();if(!data.album)data.album=data.name;const d=await api('trip-save',{id:tripCurrent?.trip_id||'',base:tripCurrent?.revision||'',data,resolve});acceptTrips(d,d.trip.trip_id);tripMessage('Trip saved. Sync with Drive to share changes.')}catch(e){tripMessage(e.message)}finally{tripBusy=false;tripControls()}}
+$('tripSave').onclick=()=>saveTrip();$('tripResolve').onclick=()=>saveTrip(true);
+async function syncTrips(push){if(tripBusy||busy)return;if(tripChanged){$('tripSyncStatus').textContent='Save your trip edits before syncing.';return}if(push&&!confirm('Share all locally saved trip metadata and notes with this cloud account? Media files are not included.'))return;tripBusy=true;tripControls();$('tripSyncStatus').textContent='Reading cloud revisions…';try{const d=await api('trip-sync',{remote:$('tripRemote').value,folder:$('tripSyncFolder').value.trim(),push});acceptTrips(d,tripCurrent?.trip_id||d.trips[0]?.id||'');$('tripSyncStatus').textContent='Synced '+d.downloaded+' incoming and '+d.uploaded+' outgoing revisions. '+d.trips.filter(t=>t.versions.length>1).length+' trips with conflicting edits.'}catch(e){$('tripSyncStatus').textContent=e.message}finally{tripBusy=false;tripControls()}}
+$('tripPull').onclick=()=>syncTrips(false);$('tripSync').onclick=()=>syncTrips(true);$('tripConnect').onclick=()=>openPanel('workflowPanel');
+function updateTripImport(){$('importTripChoose').disabled=busy;$('importTripClear').disabled=busy;$('importTripName').textContent=activeTrip?'Trip: '+activeTrip.data.name:'No trip selected';$('importTripClear').hidden=!activeTrip;$('importTripNote').disabled=!activeTrip||busy;$('importTripSync').disabled=!activeTrip||busy||!tripSyncLocation.remote}
+$('tripUse').onclick=()=>{if(!tripCurrent||tripChanged||busy)return;activeTrip=tripCurrent;const data=tripCurrent.data;if(data.album)$('usbAlbum').value=data.album;if(data.cloud_parent){$('remoteFolder').value=data.cloud_parent;syncLibraryDestination()}configDirty=true;updateTripImport();openImport();updateSelection()};
+$('importTripChoose').onclick=()=>{$('navTrips').onclick()};$('importTripClear').onclick=()=>{activeTrip=null;$('importTripNote').value='';$('importTripSync').checked=false;updateTripImport()};
+
 let cloudPath='',cloudEntries=[],cloudBusy=false,cloudLimit=150,cloudReturn='';
 function cloudControls(){const ready=Boolean($('cloudRemote').value);for(const id of ['cloudRemote','cloudRefresh','cloudUp','cloudCreate','cloudNew','cloudUse'])$(id).disabled=cloudBusy||(!ready&&id!=='cloudRemote');$('cloudUp').disabled=cloudBusy||!cloudPath;$('cloudUse').disabled=cloudBusy||!ready||!cloudPath;}
 function renderCloud(){const trail=$('cloudPath');trail.replaceChildren();const parts=cloudPath?cloudPath.split('/'):[];for(let i=0;i<=parts.length;i++){const path=parts.slice(0,i).join('/'),b=document.createElement('button');b.textContent=i?parts[i-1]:($('cloudRemote').value||'Account');b.disabled=cloudBusy;b.onclick=()=>loadCloud(path);trail.append(b)}
@@ -1284,6 +1330,7 @@ class Workflow:
                   WHERE status='uploading';
             """)
         os.chmod(self.db_path, 0o600)
+        self.trips = Trips(self)
 
     @contextmanager
     def db(self):
@@ -1894,7 +1941,7 @@ class Workflow:
         self.manual_upload=True
         self.wake.set()
 
-    def copy_with_progress(self, args):
+    def copy_with_progress(self, args, cancel=None, on_progress=None):
         if not self.real_commands:
             return self.runner(args,600)
         args += ["--stats","1s","--stats-log-level","NOTICE","--use-json-log","--log-level","NOTICE"]
@@ -1913,11 +1960,11 @@ class Workflow:
         start=time.monotonic(); last=""
         try:
             while proc.poll() is None or not stream.empty():
-                if self.stop_event.is_set() or time.monotonic()-start>6*3600:
+                if self.stop_event.is_set() or (cancel is not None and cancel.is_set()) or time.monotonic()-start>6*3600:
                     proc.terminate()
                     try:proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
-                    if self.stop_event.is_set():raise InterruptedError("Upload interrupted; local copy retained.")
+                    if self.stop_event.is_set() or (cancel is not None and cancel.is_set()):raise InterruptedError("Upload interrupted; original retained.")
                     raise RuntimeError("Cloud upload timed out; retry when internet is stable.")
                 try: line=stream.get(timeout=.25)
                 except queue.Empty:continue
@@ -1927,6 +1974,7 @@ class Workflow:
                     stats=log.get("stats") or {}
                     if stats:
                         self.progress.update({"sent":int_or(stats.get("bytes")),"speed":stats.get("speed") or 0})
+                        if on_progress: on_progress(self.progress["sent"], self.progress["speed"])
                     last=str(log.get("msg") or last)[-600:]
                 except ValueError:last=line.strip()[-600:]
             if proc.wait()!=0:
@@ -1958,6 +2006,59 @@ class Workflow:
         if remote_md5 and remote_md5!=md5:
             raise RuntimeError("Cloud MD5 verification failed.")
         return "MD5 verified" if remote_md5 else "Size verified (remote MD5 unavailable)"
+
+    def direct_usb(self, camera, photo, parts):
+        """Stream a catalogued USB original to a cloud object, never delete source."""
+        with self.lock:
+            cfg=self.settings()
+            allowed,reason=self.can_upload()
+            if not allowed:
+                raise RuntimeError(reason)
+            remote=self.remote_name(cfg["remote"])
+            parent=self.remote_folder(cfg["remote_folder"])
+            self.cloud_location(remote,parent)
+            dest=parent+"/"+"/".join((*parts,*album_parts(photo["name"])))
+            path=camera.path(photo)
+            size=photo["size"]
+            started=time.monotonic()
+            self.import_cancel.clear()
+            def report(stage,sent=0,speed=0,active=True,error=""):
+                self.import_activity={"active":active,"mode":"usb","direction":"upload","stage":stage,
+                                      "file":photo["name"],"bytes":min(sent,size),"total":size,"speed":speed,
+                                      "elapsed":int(time.monotonic()-started),"files":int(not active and not error),"error":error}
+            try:
+                report("Checking USB original")
+                digest=hashlib.md5(usedforsecurity=False); count=0
+                with path.open("rb") as stream:
+                    while True:
+                        if self.import_cancel.is_set() or self.stop_event.is_set():
+                            raise InterruptedError("Direct upload cancelled; original retained.")
+                        block=stream.read(1024*1024)
+                        if not block:break
+                        count+=len(block);digest.update(block)
+                        report("Checking USB original",count,count/max(.001,time.monotonic()-started))
+                camera.path(photo)
+                if count!=size:raise RuntimeError("USB original changed during verification.")
+                self.progress={"file":photo["name"],"bytes":size,"stage":"Uploading directly from USB"}
+                report("Uploading directly to cloud")
+                self.copy_with_progress(["rclone","copyto",str(path),remote+":"+dest,"--immutable","--checksum","--retries","3",
+                                         "--low-level-retries","5","--contimeout","15s","--timeout","90s"],
+                                        self.import_cancel,lambda n,speed:report("Uploading directly to cloud",n,speed))
+                camera.path(photo)
+                report("Verifying cloud original",size)
+                info=json.loads(self.runner(["rclone","lsjson",remote+":"+dest,"--stat","--hash"],60))
+                if not isinstance(info,dict) or info.get("IsDir") or info.get("Size")!=size:
+                    raise RuntimeError("Cloud size verification failed.")
+                cloud_md5=next((str(v).lower() for k,v in (info.get("Hashes") or {}).items() if k.lower()=="md5"),"")
+                if not cloud_md5 or cloud_md5!=digest.hexdigest():
+                    raise RuntimeError("Cloud MD5 verification unavailable or mismatched; upload not marked verified. Original retained.")
+                report("Direct upload verified",size,active=False)
+                return {"uploaded":True,"cloud_path":dest,"bytes":size,"verification":"MD5 verified"}
+            except Exception as exc:
+                report("Direct upload stopped",active=False,error=str(exc))
+                raise
+            finally:
+                self.progress={}
 
     def process_one(self):
         with self.lock:
@@ -2364,12 +2465,14 @@ class State:
                      **{k: p[k] for k in ("name", "date", "quality", "size", "media", "previewable")}}
                     for i,p in enumerate(adapter.photos)]}
 
-    def save(self, i, date_folders=False, queue_upload=False, album="", keep_tree=True, skip_identical=False):
+    def save(self, i, date_folders=False, queue_upload=False, album="", keep_tree=True, skip_identical=False, direct=False):
         camera = self.camera
         if camera is None or type(i) is not int or not 0 <= i < len(camera.photos):
             raise ValueError("Invalid photo selection.")
-        if type(date_folders) is not bool or type(queue_upload) is not bool:
+        if type(date_folders) is not bool or type(queue_upload) is not bool or type(direct) is not bool:
             raise ValueError("Invalid download setting.")
+        if direct and (not isinstance(camera,UsbCamera) or queue_upload):
+            raise ValueError("Direct cloud uploads require USB mode and no local backup queue.")
         photo = camera.photos[i]
         if isinstance(camera,UsbCamera):
             if type(keep_tree) is not bool or type(skip_identical) is not bool:
@@ -2381,9 +2484,13 @@ class State:
                 parent=photo["relative"].rpartition("/")[0]
                 if parent:
                     parts+=album_parts(parent)
+            if direct:
+                return self.workflow.direct_usb(camera,photo,parts)
             target=safe_target(self.output,parts)
         else:
-            target = self.output / (capture_day(photo["date"]) or "Unknown-date") if date_folders else self.output
+            parts=album_parts(album)
+            if date_folders:parts+=(capture_day(photo["date"]) or "Unknown-date",)
+            target=safe_target(self.output,parts)
         if not target.resolve().is_relative_to(self.output):
             raise ValueError("Destination would be outside the chosen output directory.")
         reused=False
@@ -2576,7 +2683,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int_or(self.headers.get("Content-Length"))
-            if not 0 < length < 16384:
+            if not 0 < length < (270000 if self.path.endswith("/trip-save") else 16384):
                 raise ValueError("Invalid request.")
             body = json.loads(self.rfile.read(length))
             state = self.server.state
@@ -2646,6 +2753,18 @@ class Handler(BaseHTTPRequestHandler):
                     path=set_next_output_folder(body.get("path"))
                     self.json_reply({"path":str(path),"message":"Folder saved for next launch. Current files and queue are unchanged."})
                 return
+            if tail == "trips":
+                self.json_reply(state.workflow.trips.list())
+                return
+            if tail == "trip-save":
+                self.json_reply(state.workflow.trips.save(body.get("id",""),body.get("base",""),body.get("data"),body.get("resolve") is True))
+                return
+            if tail == "trip-batch":
+                self.json_reply(state.workflow.trips.batch(body.get("id",""),body.get("base",""),body.get("batch")))
+                return
+            if tail == "trip-sync":
+                self.json_reply(state.workflow.trips.sync(body.get("remote"),body.get("folder"),body.get("push",True)))
+                return
             if tail == "cloud-list":
                 self.json_reply(state.workflow.cloud_list(body.get("remote"),body.get("path","")))
                 return
@@ -2683,7 +2802,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         result = state.connect(str(body.get("address", "")))
                 elif tail == "save":
-                    result = state.save(body.get("id"), body.get("date_folders", False), body.get("queue_upload", False),body.get("album",""),body.get("keep_tree",True),body.get("skip_identical",False))
+                    result = state.save(body.get("id"), body.get("date_folders", False), body.get("queue_upload", False),body.get("album",""),body.get("keep_tree",True),body.get("skip_identical",False),body.get("direct",False))
                 elif tail == "configure":
                     result = state.workflow.configure(body.get("preferences", {}))
                 elif tail == "restore":
