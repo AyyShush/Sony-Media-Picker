@@ -1,10 +1,12 @@
 # Sony Media Picker
 
-A local-first, browser-based wired and wireless camera importer for Linux and Windows, with original-media support through AirMTP, optional DJI Osmo wireless importing and rclone cloud backups. No hosted service or server account; optional engines have their own dependencies.
+A local-first desktop wired and wireless camera importer for Linux and Windows, with original-media support through AirMTP, optional DJI Osmo wireless importing and rclone cloud backups. No hosted service or server account; optional engines have their own dependencies.
 
 ## Features
 
-- USB cable / SD card: discover mounted camera storage, browse original media, preview supported images and video, select entire cards or folders, and copy into named albums with optional cloud backup.
+- USB cable / SD card: discover mounted camera storage, browse original media, preview supported images and video, quick-select RAW/JPEG/video or new files, and copy into named albums with optional cloud backup.
+- Native desktop window (PyWebView), with a browser fallback, Aero glass theme and four gallery layouts: grid, large previews, details and filmstrip.
+- Cloud files: browse authorized rclone accounts, navigate folders, search/sort, create folders and use them as backup destinations.
 - Sony DIRECT: browse JPEG thumbnails and select photos before downloading.
 - DJI Osmo (experimental): discover via Bluetooth, pair on the camera, browse the camera Wi-Fi library and download selected original JPEG, DNG and MP4/MOV files with live per-file progress.
 - AirMTP: import date/type-filtered batches of original images, RAW and videos to a local inbox; review and save individual files afterward.
@@ -28,14 +30,14 @@ No AirMTP or DJI wireless engine is required for this mode. Any supported camera
 
 ### Import and back up a whole trip
 
-1. Open Import, choose **USB cable / SD card**, click **Find connected storage** and choose the camera/card. Alternatively enter the mounted folder manually.
+1. Open Import, choose **USB cable / SD card**, click **Find connected storage** and choose the camera/card. Alternatively use the native folder picker in desktop mode or enter the mounted folder manually.
 2. Click **Browse USB files**. Filter by camera folder, date, file type, filename or import status. JPEG/PNG previews and supported MP4/MOV video playback work directly from USB. RAW files use format tiles or a matching JPEG/THM thumbnail; unsupported codecs require a local player.
 3. Enter a local folder, e.g. `Venezuela/Action 4`. Keep original camera folder structure enabled to preserve the DCIM/AVCHD layout; disable it for a flattened album. Optional date folders work as before.
-4. Select files individually, use **Select new files**, **Select all matching**, or **Select entire camera** to choose every supported file, even outside filters. This includes JPEG, RAW, video and common DJI/AVCHD sidecars such as LRF, THM, SRT, WAV, XMP, CPI, MPL and BDM. Non-media/system files are excluded.
+4. Select files individually, use the quick selection for RAW, JPEG, RAW + JPEG, videos, videos + sidecars, or new files in the current view, or **Select entire camera** to choose every supported file, even outside filters. This includes JPEG, RAW, video and common DJI/AVCHD sidecars such as LRF, THM, SRT, WAV, XMP, CPI, MPL and BDM. Non-media/system files are excluded.
 5. Choose **This computer + cloud backup** in the Save to selector and choose an authorized account if needed. Set the cloud parent folder in USB options, e.g. `Camera Backups`. The local album and camera subfolders are appended to that parent, and rclone creates missing folders when uploading. Use **This computer only** to keep everything local.
 6. Click **Save & queue backup**. Original bytes are copied to the local library before individual files are queued for verified cloud upload. The activity panel shows actual copy progress, speed and cancel; the Backups screen shows the upload progress. No camera network changes or restoration are needed.
 
-Example: local `~/Pictures/Sony-A6000/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` becomes `Drive:Camera Backups/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` with the above settings. Existing files are not overwritten; repeated imports may create numbered copies. Files remain on the camera and laptop. Interrupted copies are cleaned up and can be retried. Safe removal is done from the operating system after copying has stopped.
+Example: local `~/Pictures/Sony-A6000/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` becomes `Drive:Camera Backups/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` with the above settings. Existing files are not overwritten. With **Reuse identical local files** enabled, the app checks bytes and reuses a matching file. Non-identical files are saved as numbered copies. Files remain on the camera and laptop. Interrupted copies are cleaned up and can be retried. Safe removal is done from the operating system after copying has stopped.
 
 The USB mode has automated simulated-storage tests, including original byte integrity, nested albums, Drive queue paths, cancellation, duplicate preservation, and video ranges. Real cameras and native MTP behavior still require hardware verification.
 
@@ -89,11 +91,11 @@ If discovering fails, check Bluetooth and retry with the camera close by. If pai
 
 The app now opens in **Library**, a fully offline view of media saved under the active download folder, including files saved by earlier versions. Use Refresh library to rescan after external file changes. Browse by date, folder, media type, file size or filename; select existing files for backup without copying them again. The Originals inbox button opens the previously imported AirMTP batches separately. Hidden files, partial imports and symbolic links are excluded from the saved-media view.
 
-JPEG and PNG previews are displayed in the browser; supported MP4/MOV codecs can be played and seeked. Other originals, including RAW, can be downloaded unchanged and opened in a compatible viewer. Newly imported photos retain their capture dates in history. Older files use available capture metadata, dated folders or modification time, marked as such. Optional Pillow (`sudo apt install python3-pil` on Debian or `py -m pip install Pillow` on Windows) provides resized thumbnails and EXIF date extraction; the app still runs without it.
+JPEG and PNG previews are displayed in the app; supported MP4/MOV codecs can be played and seeked. RAW files can show a matching JPEG/THM preview where present; the original opens in the system viewer with **Open original**. Use the layout selector to switch between grid, large previews, details and filmstrip. Settings retains the chosen layouts and offers the Aero glass theme. Newly imported photos retain their capture dates in history. Older files use available capture metadata, dated folders or modification time, marked as such. Optional Pillow (`sudo apt install python3-pil` on Debian or `py -m pip install Pillow` on Windows) provides resized thumbnails and EXIF date extraction; the app still runs without it.
 
 In **Import**, expand **Saved profiles and advanced options** to create or apply additional named profiles, for example a trip with its own cloud folder. Configure the mode and relevant filters first, then enter a name and click Save current setup as profile. Apply a profile to reuse those settings or remove it without deleting any files. Profiles are stored in the active download folder's existing workflow database. Applying a profile requires the camera session to be finished. Existing queued jobs keep their original cloud destination.
 
-Cloud folders can be named directly in the Library or in connection and backup settings (for example `Holidays/Venezuela 2026`). Google Drive and supported file-storage remotes use the existing verified upload queue. Google Photos has separate APIs and is not integrated into the verified queue; the app provides a link for manual uploads.
+Open **Cloud files** to browse an authorized rclone account, inspect file names, sizes and dates, search/sort a folder, create a directory, and use a folder as the backup parent. Browse buttons in Import, Library and Settings open the same explorer. Existing queue destinations are not changed. Cloud deletion, moving, renaming and downloads are not implemented. Cloud folders can also be named directly in the Library or in connection and backup settings (for example `Holidays/Venezuela 2026`). Google Drive and supported file-storage remotes use the existing verified upload queue. Google Photos has separate APIs and is not integrated into the verified queue; the app provides a link for manual uploads.
 
 ## First launch and preferences
 
@@ -125,10 +127,13 @@ Python 3.10+ recommended. The script serves a local browser interface bound to 1
 From your cloned repository, run:
 
 ```bash
-sh install-desktop.sh
+sudo apt install python3-webview
+bash install-desktop.sh
 ```
 
-This creates a **Sony Media Picker** launcher in your application menu and, if your desktop folder exists, a desktop shortcut. No sudo required. If your desktop environment asks, right-click the shortcut and choose **Allow Launching** or **Trust and Launch**. The launcher keeps a terminal open for the local server. Opening the shortcut again for the same download folder reuses the running session instead of starting another server. Closing only the browser tab does not stop the app; finish transfers and press Ctrl+C in the original terminal to exit. If an older running version does not respond, Linux terminal launches offer to request graceful shutdown when the exact same-user lock owner is verified. No process is force-killed and the lock is never deleted. If verification is unavailable, manually stop the original terminal. If you move the repository, run the installer again.
+This creates a **Sony Media Picker** launcher in your application menu and, if your desktop folder exists, a desktop shortcut. The launcher opens a native GTK/WebKit window without a browser tab or terminal. Finish transfers and stop any old browser-based server before first launching the desktop version. Opening the launcher again restores an existing desktop window. Closing the window stops the server when no transfer is active; the app refuses to close while a transfer is active. If your desktop environment asks, right-click the shortcut and choose **Allow Launching** or **Trust and Launch**. If you move the repository, rerun the installer.
+
+For troubleshooting, run `bash start-linux.sh` from a terminal. The browser fallback is still available through `python3 sony_gallery.py`. Old unreachable sessions can be stopped using the existing verified graceful-shutdown prompt in a terminal; no process is force-killed and the lock is never deleted.
 
 ### Windows quick start
 
@@ -139,7 +144,7 @@ winget install Python.Python.3.12
 winget install Rclone.Rclone
 ```
 
-Restart the terminal after installing. Double-click `start-windows.bat`, or run `py -3 sony_gallery.py`. Linux users can run `sh start-linux.sh`.
+Restart the terminal after installing, then run `py -3 -m pip install pywebview`. The desktop window requires Microsoft Edge WebView2 Runtime. Double-click `start-windows.bat` or run `py -3 sony_gallery.py --desktop`. The browser fallback is `py -3 sony_gallery.py`.
 
 Windows (and Linux systems without NetworkManager) use manual network mode. Join the camera Wi-Fi using OS controls, pause VPN if necessary, and reconnect your normal network afterwards. Click **Confirm internet restored** before cloud uploads can continue. No automatic Windows Wi-Fi/VPN changes are attempted. AirMTP uses normal Wi-Fi and can finish without switching networks. Camera discovery uses known Sony addresses as a fallback; enter its private IPv4 address if necessary.
 
@@ -190,6 +195,9 @@ The app keeps settings, import history, the queue database and AirMTP inbox in t
 python3 -m py_compile sony_gallery.py
 python3 test_gallery.py
 python3 test_airmtp.py
+python3 test_dji.py
+python3 test_usb.py
+python3 test_desktop_cloud.py
 python3 test_upload_center.py
 python3 test_portable.py
 python3 -c "import sony_gallery as s; from pathlib import Path; Path('page.js').write_text(s.PAGE.split('<script>')[1].split('</script>')[0])"
@@ -197,7 +205,7 @@ node --check page.js
 node test_frontend.js
 ```
 
-Tests use simulated camera/rclone/network operations. Hardware, browser OAuth and cloud interoperability must still be confirmed on the target system. Windows support is designed for standard Python and rclone; real camera testing on Windows remains pending.
+Tests use simulated camera/rclone/network and native window operations. Hardware, browser OAuth and cloud interoperability must still be confirmed on the target system. Windows support is designed for standard Python and rclone; real camera testing on Windows remains pending.
 
 ## Credits
 
