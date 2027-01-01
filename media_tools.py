@@ -146,3 +146,30 @@ def cached_preview(state,path,kind,raw):
         db.execute("INSERT OR IGNORE INTO thumbs(key,data) VALUES(?,?)",(key,data))
         db.execute("DELETE FROM thumbs WHERE id <= (SELECT max(id)-1000 FROM thumbs)")
     return data
+
+
+def details(path):
+    """Read details lazily for the open preview only."""
+    if path.suffix.lower() in (".mp4",".mov",".mts",".m2ts",".avi",".mkv"):
+        if not shutil.which("ffprobe"):
+            return {}
+        result=subprocess.run(["ffprobe","-v","error","-protocol_whitelist","file,pipe",
+                               "-select_streams","v:0","-show_entries","stream=width,height,codec_name:format=duration",
+                               "-of","json",str(path)],capture_output=True,timeout=10,check=True)
+        data=json.loads(result.stdout)
+        stream=(data.get("streams") or [{}])[0]
+        seconds=int(float(data.get("format",{}).get("duration") or 0))
+        return {"Duration":f"{seconds//60}:{seconds%60:02d}","Codec":stream.get("codec_name"),
+                "Resolution":f"{stream.get('width','?')} × {stream.get('height','?')}"}
+    from PIL import Image
+    with Image.open(path) as image:
+        base=image.getexif()
+        exif=base.get_ifd(34665) if 34665 in base else base
+        result={"Resolution":f"{image.width} × {image.height}","Camera":base.get(272),"Lens":exif.get(42036),
+                "ISO":exif.get(34855),"Captured":exif.get(36867)}
+        for key,label,prefix,suffix in [(33437,"Aperture","f/",""),(37386,"Focal length",""," mm"),(33434,"Shutter",""," s")]:
+            if exif.get(key):
+                number=float(exif[key])
+                value=f"1/{round(1/number)}" if key==33434 and 0<number<1 else f"{number:g}"
+                result[label]=prefix+value+suffix
+        return {k:str(v)[:150] for k,v in result.items() if v}
