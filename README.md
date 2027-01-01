@@ -2,6 +2,16 @@
 
 A local-first desktop wired and wireless camera importer for Linux and Windows, with original-media support through AirMTP, optional DJI Osmo wireless importing and rclone cloud backups. No hosted service or server account; optional engines have their own dependencies.
 
+## Gallery and transfer update
+
+Keep picker.js, picker.css and media_tools.py beside sony_gallery.py. Use the application menu or existing launcher after pulling the full repo. No database reset is needed.
+
+- Library checks attached storage every 20 seconds while visible. Browse USB opens a single mounted card or lets you choose. Select a parent folder to include descendants. Use Compare with two images, or select a RAW/JPEG and include matching pairs. Filmstrip, masonry and list layouts are available. Favourites, star ratings and local notes stay in this gallery. Add a note to the active trip to include it in metadata sync.
+- Trips shows album covers from matching local folders. View album filters the library. Clearing a trip restores the destinations from before activation. Synced metadata alone does not bring media to this computer.
+- Transfers shows the last 100 direct USB attempts. Previously verified means a historical receipt on this PC, not a fresh check of Drive. Camera identity and file metadata are used for matching. After a move or deletion, check the current cloud folder before relying on an old receipt. Direct upload is also available in the USB setup guide.
+- Cloud files supports selecting files, JPEG/PNG previews up to 32 MB, downloads to Cloud imports, moving or renaming individual files and archiving selected media in Media Picker Archive. Archive moves the original to a unique folder. Move it back manually to restore it. Only use these actions on files you control. Other computers, trip notes and existing backup paths do not automatically follow moves. Downloads require a local filesystem supporting hard links.
+- Optional Pillow provides cached local thumbnails. With Pillow installed, FFmpeg adds video posters, and rawpy adds decoded RAW previews on supported cameras. Install these in the same environment as the launcher. Without rawpy the gallery can use companion JPEGs. Video playback depends on system codecs. The library still checks the filesystem on refresh but reuses unchanged metadata. Its thumbnail cache is local to the SQLite database and may retain images after removal.
+
 ## Features
 
 - USB cable / SD card: discover mounted camera storage, browse original media, preview supported images and video, quick-select RAW/JPEG/video or new files, and copy into named albums with optional cloud backup.
@@ -16,7 +26,7 @@ A local-first desktop wired and wireless camera importer for Linux and Windows, 
 - NetworkManager Wi-Fi and optional NordVPN management, with persistent recovery.
 - Upload center: choose saved local files, inspect queue totals, progress, speed and estimated time, filter/search jobs, pause after the current upload, requeue failures and remove pending jobs.
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
-- Local copies are retained. No cloud deletion or overwriting is performed.
+- Local copies are retained. Uploads keep existing objects intact. Cloud moves and archiving require an explicit action.
 
 ## USB cable / SD card import (Sony, DJI and other cameras)
 
@@ -109,7 +119,7 @@ JPEG and PNG previews are displayed in the app; supported MP4/MOV codecs can be 
 
 In **Import**, expand **Saved profiles and advanced options** to create or apply additional named profiles, for example a trip with its own cloud folder. Configure the mode and relevant filters first, then enter a name and click Save current setup as profile. Apply a profile to reuse those settings or remove it without deleting any files. Profiles are stored in the active download folder's existing workflow database. Applying a profile requires the camera session to be finished. Existing queued jobs keep their original cloud destination.
 
-Open **Cloud files** to browse an authorized rclone account, inspect file names, sizes and dates, search/sort a folder, create a directory, and use a folder as the backup parent. Browse buttons in Import, Library and Settings open the same explorer. Existing queue destinations are not changed. Cloud deletion, moving, renaming and downloads are not implemented. Cloud folders can also be named directly in the Library or in connection and backup settings (for example `Holidays/Venezuela 2026`). Google Drive and supported file-storage remotes use the existing verified upload queue. Google Photos has separate APIs and is not integrated into the verified queue; the app provides a link for manual uploads.
+Open **Cloud files** to browse an authorized rclone account, inspect file names, sizes and dates, search/sort a folder, create a directory, and use a folder as the backup parent. Browse buttons in Import, Library and Settings open the same explorer. Existing queue destinations are not changed. Select media files for downloads or archiving. Move or rename one file at a time. Cloud folders can also be named directly in the Library or in connection and backup settings (for example `Holidays/Venezuela 2026`). Google Drive and supported file-storage remotes use the existing verified upload queue. Google Photos has separate APIs and is not integrated into the verified queue; the app provides a link for manual uploads.
 
 ## First launch and preferences
 
@@ -213,6 +223,7 @@ python3 test_dji.py
 python3 test_usb.py
 python3 test_desktop_cloud.py
 python3 test_trips_direct.py
+python3 test_media_tools.py
 python3 test_upload_center.py
 python3 test_portable.py
 python3 -c "import sony_gallery as s; from pathlib import Path; Path('page.js').write_text(s.PAGE.split('<script>')[1].split('</script>')[0])"
