@@ -1,9 +1,10 @@
 # Sony Media Picker
 
-A local-first, browser-based wireless camera importer for Linux and Windows, with original-media support through AirMTP, optional DJI Osmo wireless importing and rclone cloud backups. No hosted service or server account; optional engines have their own dependencies.
+A local-first, browser-based wired and wireless camera importer for Linux and Windows, with original-media support through AirMTP, optional DJI Osmo wireless importing and rclone cloud backups. No hosted service or server account; optional engines have their own dependencies.
 
 ## Features
 
+- USB cable / SD card: discover mounted camera storage, browse original media, preview supported images and video, select entire cards or folders, and copy into named albums with optional cloud backup.
 - Sony DIRECT: browse JPEG thumbnails and select photos before downloading.
 - DJI Osmo (experimental): discover via Bluetooth, pair on the camera, browse the camera Wi-Fi library and download selected original JPEG, DNG and MP4/MOV files with live per-file progress.
 - AirMTP: import date/type-filtered batches of original images, RAW and videos to a local inbox; review and save individual files afterward.
@@ -12,6 +13,31 @@ A local-first, browser-based wireless camera importer for Linux and Windows, wit
 - Upload center: choose saved local files, inspect queue totals, progress, speed and estimated time, filter/search jobs, pause after the current upload, requeue failures and remove pending jobs.
 - rclone remote support (Google Drive, and other compatible backends), immutable uploads and remote size/hash verification where supported.
 - Local copies are retained. No cloud deletion or overwriting is performed.
+
+## USB cable / SD card import (Sony, DJI and other cameras)
+
+No AirMTP or DJI wireless engine is required for this mode. Any supported camera/card that exposes mounted filesystem storage can be used. Your usual internet and NordVPN connection stay untouched.
+
+### Connect
+
+- **Sony A6000:** set Settings > USB Connection to Mass Storage, power the camera on and connect with a micro-USB data cable.
+- **DJI Osmo Action 4:** insert the microSD card, power it on and connect with a USB-C data cable. Select File Transfer / OTG (not webcam or charging).
+- **SD card reader:** connect the card reader and insert the card.
+- On Debian, the optional **Mount selected storage (read-only)** button uses UDisks when a removable filesystem is identified but not mounted. If unavailable, open the camera in your file manager and click the drive to mount it. Install `udisks2` if needed. The app never formats or deletes anything.
+- Windows requires a mounted drive letter or an ordinary folder path. Windows-only virtual MTP/PTP devices without a filesystem path are not supported directly. Debian can browse GVFS camera mounts when exposed as filesystem paths, but device behavior can vary.
+
+### Import and back up a whole trip
+
+1. Open Import, choose **USB cable / SD card**, click **Find connected storage** and choose the camera/card. Alternatively enter the mounted folder manually.
+2. Click **Browse USB files**. Filter by camera folder, date, file type, filename or import status. JPEG/PNG previews and supported MP4/MOV video playback work directly from USB. RAW files use format tiles or a matching JPEG/THM thumbnail; unsupported codecs require a local player.
+3. Enter a local folder, e.g. `Venezuela/Action 4`. Keep original camera folder structure enabled to preserve the DCIM/AVCHD layout; disable it for a flattened album. Optional date folders work as before.
+4. Select files individually, use **Select new files**, **Select all matching**, or **Select entire camera** to choose every supported file, even outside filters. This includes JPEG, RAW, video and common DJI/AVCHD sidecars such as LRF, THM, SRT, WAV, XMP, CPI, MPL and BDM. Non-media/system files are excluded.
+5. Choose **This computer + cloud backup** in the Save to selector and choose an authorized account if needed. Set the cloud parent folder in USB options, e.g. `Camera Backups`. The local album and camera subfolders are appended to that parent, and rclone creates missing folders when uploading. Use **This computer only** to keep everything local.
+6. Click **Save & queue backup**. Original bytes are copied to the local library before individual files are queued for verified cloud upload. The activity panel shows actual copy progress, speed and cancel; the Backups screen shows the upload progress. No camera network changes or restoration are needed.
+
+Example: local `~/Pictures/Sony-A6000/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` becomes `Drive:Camera Backups/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` with the above settings. Existing files are not overwritten; repeated imports may create numbered copies. Files remain on the camera and laptop. Interrupted copies are cleaned up and can be retried. Safe removal is done from the operating system after copying has stopped.
+
+The USB mode has automated simulated-storage tests, including original byte integrity, nested albums, Drive queue paths, cancellation, duplicate preservation, and video ranges. Real cameras and native MTP behavior still require hardware verification.
 
 ## DJI Osmo Action 4 wireless (experimental)
 
@@ -73,7 +99,7 @@ Cloud folders can be named directly in the Library or in connection and backup s
 
 The first launch opens a three-step setup guide. Existing users can open **Setup guide** or **Edit setup** from Import, or **Run setup guide again** in Settings.
 
-1. Choose Sony JPEG, Sony RAW/video originals (AirMTP), DJI wireless, or the offline inbox. The guide shows instructions relevant to that mode and optional dependency checks.
+1. Choose Sony JPEG, Sony RAW/video originals (AirMTP), DJI wireless, USB cable / SD card, or the offline inbox. The guide shows instructions relevant to that mode and optional dependency checks.
 2. Set your normal date/type choices and folder organisation. Advanced controls include the saved Wi-Fi profiles, VPN permission, restoration, optional private camera IP and AirMTP script path.
 3. Choose local-only, queue cloud backup for later, or automatic backup after saving. Select an existing authorised cloud account and folder, or connect Google Drive directly in the wizard.
 
