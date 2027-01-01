@@ -5,6 +5,8 @@ A local-first desktop wired and wireless camera importer for Linux and Windows, 
 ## Features
 
 - USB cable / SD card: discover mounted camera storage, browse original media, preview supported images and video, quick-select RAW/JPEG/video or new files, and copy into named albums with optional cloud backup.
+- Trips: names, dates, destinations, trip/folder/file/upload notes, import batch history, and portable versioned JSON metadata shared via rclone.
+- USB cloud-only imports: verified direct uploads without retaining a local media copy.
 - Native desktop window (PyWebView), with a browser fallback, Aero glass theme and four gallery layouts: grid, large previews, details and filmstrip.
 - Cloud files: browse authorized rclone accounts, navigate folders, search/sort, create folders and use them as backup destinations.
 - Sony DIRECT: browse JPEG thumbnails and select photos before downloading.
@@ -40,6 +42,18 @@ No AirMTP or DJI wireless engine is required for this mode. Any supported camera
 Example: local `~/Pictures/Sony-A6000/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` becomes `Drive:Camera Backups/Venezuela/Action 4/DCIM/DJI_001/clip.MP4` with the above settings. Existing files are not overwritten. With **Reuse identical local files** enabled, the app checks bytes and reuses a matching file. Non-identical files are saved as numbered copies. Files remain on the camera and laptop. Interrupted copies are cleaned up and can be retried. Safe removal is done from the operating system after copying has stopped.
 
 The USB mode has automated simulated-storage tests, including original byte integrity, nested albums, Drive queue paths, cancellation, duplicate preservation, and video ranges. Real cameras and native MTP behavior still require hardware verification.
+
+## Direct USB-to-Drive uploads
+
+Select **USB cable / SD card**, browse your mounted storage, choose the originals, choose a cloud account/folder, then select **Cloud only (USB)** in Save to. Original files stream through rclone without being copied into the library. The progress monitor shows checksum preparation, uploading and verification. Google Drive normally supplies MD5 hashes for original files; direct uploads are only reported verified when both size and MD5 match. Conflicting cloud files are never intentionally overwritten. Keep the camera connected until verification finishes. Failed/interrupted files can be selected again from the camera; there is no persistent direct-upload queue or guaranteed byte-resume across restarts. The app never deletes camera originals. A remote without MD5 support may receive a file but will not report a verified direct upload.
+
+## Trips and cross-computer metadata
+
+Open **Trips**, create a named trip, set dates, locations, tags, album and cloud media parent, and add optional notes at trip, folder, filename or upload-batch level. Save it, then click **Use for import**. The trip album applies to new imports; USB still allows custom album and tree options. Before importing, add an optional batch note. Completed batches record counts, bytes, destination and notes; local+cloud batches describe the local import, not necessarily a completed cloud upload. Individual file notes are labels, not embedded EXIF modifications.
+
+In Trips choose an authorized rclone account and dedicated metadata folder (default `Camera Library/Trip metadata`), then click **Sync all trips with Drive**. This explicitly shares all saved trip metadata, not media files, tokens, Wi-Fi settings, or local absolute paths. On the other computer configure rclone for the same account, open Trips, enter the exact same metadata folder and click **Get trips from Drive**. Remote names may differ between PCs. To send changes back, use Sync all trips with Drive. Optionally enable **Sync all trip metadata after import** after a successful initial sync.
+
+The local SQLite database keeps versioned documents; Drive stores immutable JSON revision files named by trip ID and content SHA-256. Concurrent offline edits appear as multiple versions rather than silently overwriting a trip. Review the versions and choose **Resolve using this version** to create a new revision; older edits remain in the history. Sync is explicit and portable, not real-time co-editing. Media transfers and local-library downloads are separate; importing trip metadata does not download media. Metadata folder and all revision files should remain intact for cross-computer history. Keep your own backups.
 
 ## DJI Osmo Action 4 wireless (experimental)
 
@@ -198,6 +212,7 @@ python3 test_airmtp.py
 python3 test_dji.py
 python3 test_usb.py
 python3 test_desktop_cloud.py
+python3 test_trips_direct.py
 python3 test_upload_center.py
 python3 test_portable.py
 python3 -c "import sony_gallery as s; from pathlib import Path; Path('page.js').write_text(s.PAGE.split('<script>')[1].split('</script>')[0])"
