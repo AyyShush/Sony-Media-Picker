@@ -63,6 +63,12 @@ class USBTests(unittest.TestCase):
         jobs=self.flow.summary()["jobs"]
         self.assertEqual(len(jobs),5)
         self.assertTrue(all(j["dest"].startswith("Trips/Venezuela/") for j in jobs))
+        self.flow.manual_upload=True
+        for _ in jobs:
+            self.assertTrue(self.flow.process_one())
+        self.assertEqual(self.flow.summary()["counts"],{"uploaded":5})
+        for relative,original in self.originals.items():
+            self.assertEqual(self.runner.cloud["gdrive:Trips/Venezuela/"+relative],original)
         self.assertTrue(all(p["import_status"]=="saved" for p in self.connect()["photos"]))
         self.assertEqual(len(self.state.library()["files"]),5)
         self.assertEqual(dict((k,(self.source/k).read_bytes()) for k in self.originals),self.originals)
